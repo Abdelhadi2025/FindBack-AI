@@ -2,7 +2,7 @@
 
 ## Mission 1 — Socle et premier déploiement
 
-**État** — Socle local vérifié et publié sur le dépôt GitHub privé. Connexion réelle à Atlas validée. Déploiement HTTPS sur Render en attente.
+**État** — Mission 1 terminée. Socle publié et vérifié sur [Render](https://findback-ai-tgu4.onrender.com).
 
 ### Réalisé
 
@@ -24,12 +24,27 @@
 | MongoDB Atlas (10 décembre 2026) | Express a démarré avec `backend/.env` et `NODE_ENV=production`. L’URI cible la base `findback` et le compte Atlas attendu. Le contrôle direct via Mongoose a échoué à l’authentification et `GET /api/health` a renvoyé HTTP 503. Le statut HTTP 200 avec Atlas reste à valider. |
 | Nouvelle vérification Atlas (10 décembre 2026) | Après la mise à jour des identifiants locaux, Mongoose s’est connecté à la base `findback` et la commande `ping` a renvoyé `ok: 1`. Express a répondu HTTP 200 sur `GET /api/health` avec `{"status":"ok","database":"connected"}`. |
 | Relance des tests (10 décembre 2026) | Angular : 4 réussis, 0 échec. Express : compilation TypeScript réussie, 2 tests réussis, 0 échec. La disponibilité de la base est simulée dans ces tests. |
-| Déploiement Render | En attente. Aucune URL HTTPS vérifiée. |
+| Déploiement Render (10 décembre 2026) | La page d’accueil et l’accès direct à `/etat-du-service` ont répondu HTTP 200 avec l’index Angular. `/api/health` a répondu HTTP 200 avec `{"status":"ok","database":"connected"}`. |
 | Préparation de la production (10 décembre 2026) | Installation depuis les deux fichiers de verrouillage sous Node.js 24.18.0 avec `NODE_ENV=production` et `--include=dev`. Compilations Angular et Express réussies. Tests : 4 Angular et 2 Express réussis, aucun échec. |
 | Vérification locale du service de production (10 décembre 2026) | Avec `PORT=10000`, le processus Express écoute sur `0.0.0.0:10000`. Les requêtes directes vers `/` et `/etat-du-service` renvoient le même index Angular avec HTTP 200. Les fichiers JavaScript et CSS compilés renvoient HTTP 200 avec les types de contenu attendus. `/api/health` renvoie HTTP 200 avec Atlas connecté. |
 
-### Étape externe restante
+### Configuration du déploiement
 
-Créer un service Web Render depuis la branche `main` du dépôt privé et laisser le champ du répertoire racine vide. Choisir le runtime Node et définir `NODE_VERSION=24.18.0`, `NODE_ENV=production` et `MONGODB_URI` dans le tableau de bord. Render fournit `PORT`. Utiliser les commandes de compilation et de démarrage du [README.md](README.md), puis définir `/api/health` comme chemin de contrôle de santé.
+Le [README](README.md) documente la configuration du service Web Render depuis la branche `main`. Le contrôle de santé vérifié sur Render utilise `/api/health`.
 
-Autoriser les plages IP sortantes du service dans Atlas. Après déploiement, vérifier la page d’accueil, le rechargement direct de `/etat-du-service` et le statut HTTP 200 de `/api/health` sur l’URL HTTPS Render.
+## Mission 2.1 — Authentification Express
+
+L’API implémente l’inscription, la connexion, la déconnexion et la lecture de la session. MongoDB garantit l’unicité de l’e-mail normalisé. Express hache les mots de passe avec bcrypt, contrôle l’origine des écritures et limite le débit par IP. Le JWT de 15 minutes est fourni uniquement dans un cookie HTTP-only. Une connexion remplace la session antérieure et la déconnexion révoque la session active.
+
+- Vérification du 10 décembre 2026 : 6 tests Express et 4 tests Angular réussis, aucun échec. La compilation TypeScript et la compilation Angular de production ont réussi.
+- Le contrôle réel Atlas a confirmé le ping, l’index unique sur `users.email`, une seule inscription sous concurrence (`201` et `409`), le refus d’identifiants invalides et d’une origine tierce, la consultation de session, le remplacement du cookie précédent et la révocation à la déconnexion. La suppression du compte synthétique a été vérifiée.
+- La revue de sécurité a corrigé une différence de temps possible lors du premier échec de connexion sur un compte inexistant. Le calcul du hash de comparaison de secours est lancé au démarrage et attendu aussi pour les comptes existants.
+
+## Mission 2.2 — Espace personnel Angular
+
+L’interface comprend les pages d’inscription et de connexion, le tableau de bord, le profil et la déconnexion. Les routes privées interrogent Express pour valider la session. Le proxy de développement conserve l’origine du navigateur et transfère les appels API à Express. Les composants partagent les mêmes styles, champs, messages de validation et états de chargement.
+
+- Vérification automatisée : 6 tests Express et 8 tests Angular réussis. Compilation TypeScript et compilation Angular de production réussies. Un premier essai Angular a échoué sur une déclaration de champs TypeScript invalide, corrigée avant la relance.
+- Chrome, format mobile : redirection sans session, inscription via le proxy, cookie HTTP-only, profil après rechargement, mot de passe invalide, connexion et déconnexion vérifiés avec Atlas. Les premiers essais du contrôle ont nécessité de fixer le port Angular à 4200 et de corriger l’encodage des sélecteurs français dans le script Windows.
+- Chrome, format bureau : connexion, accès direct au profil et déconnexion vérifiés avec la compilation Angular servie par Express. Le compte synthétique de ce parcours a été supprimé et son absence vérifiée.
+- Les valeurs de configuration sensibles vérifiées sont absentes de l’historique Git et des fichiers de travail non ignorés. Mission 2 validée localement pour revue. Déploiement Render de l’authentification en attente.

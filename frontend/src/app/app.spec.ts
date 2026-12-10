@@ -8,7 +8,7 @@ describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideRouter(routes)],
+      providers: [provideRouter(routes), provideHttpClient(), provideHttpClientTesting()],
     })
       .compileComponents();
   });
@@ -24,3 +24,5 @@ describe('App', () => {
     expect(harness.routeNativeElement?.querySelector('h1')?.textContent).toBe('FindBack AI');
   });
 });
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';

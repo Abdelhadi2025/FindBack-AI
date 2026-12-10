@@ -1,7 +1,13 @@
 import express from 'express';
 import { extname, join } from 'node:path';
+import { createAuth, type AuthOptions } from './auth.js';
 
-export function createApp(angularDirectory: string, databaseReady: () => boolean) {
+export function createApp(
+  angularDirectory: string,
+  databaseReady: () => boolean,
+  auth?: AuthOptions,
+  renderProxy = false,
+) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -12,6 +18,9 @@ export function createApp(angularDirectory: string, databaseReady: () => boolean
       database: ready ? 'connected' : 'unavailable',
     });
   });
+
+  if (renderProxy) app.set('trust proxy', 1);
+  if (auth) app.use('/api/auth', createAuth(auth).router);
 
   app.use('/api', (_request, response) => {
     response.status(404).json({ error: 'Endpoint not found.' });

@@ -6,14 +6,18 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
-    "test": "npm run build && node --test dist/app.test.js"
+    "test": "npm run build && node --test \"dist/*.test.js\""
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "express": "^5.0.0",
+    "express-rate-limit": "^8.7.6",
+    "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^24.0.0",
     "typescript": "~6.0.0"
   }

@@ -34,3 +34,42 @@ Connecter un dépôt distant accessible à Render et choisir **Web Service** à 
 - **Health Check Path** — `/api/health`
 
 Après déploiement, ouvrir la page HTTPS, recharger `/etat-du-service` et vérifier que `/api/health` renvoie `200`. L’état de ces vérifications est consigné dans [REPORT.md](REPORT.md).
+
+## Mission 2.1 — Authentification Express
+
+- Définir `JWT_SECRET` dans `backend/.env` en local ou dans les variables du service Render. Utiliser un secret aléatoire d’au moins 32 octets sans espaces. En local, une valeur vide laisse le socle accessible et désactive les routes d’authentification.
+- Définir `APP_ORIGIN` si l’origine diffère de `http://localhost:3000` en local ou de `RENDER_EXTERNAL_URL` sur Render. Fournir l’origine exacte, sans chemin ni barre oblique finale. La production exige HTTPS.
+- Le compte MongoDB doit pouvoir créer l’index unique sur `users.email`. L’authentification renvoie `503` tant que cet index ou la base est indisponible.
+
+Les requêtes POST exigent un en-tête `Origin` égal à l’origine configurée. L’inscription et la connexion acceptent un corps JSON avec `email` et `password`. L’inscription exige un mot de passe d’au moins 12 caractères et d’au plus 72 octets UTF-8.
+
+| Route | Succès | Erreurs courantes |
+|---|---|---|
+| `POST /api/auth/register` | `201`, objet `user` et cookie | `400` données invalides, `409` e-mail déjà inscrit |
+| `POST /api/auth/login` | `200`, objet `user` et cookie | `400` données invalides, `401` identifiants invalides |
+| `POST /api/auth/logout` | `204`, révocation de la session et suppression du cookie | `403` origine refusée |
+| `GET /api/auth/me` | `200`, objet `user` | `401` session absente, invalide ou expirée |
+
+L’objet `user` contient uniquement `id` et `email`. Les erreurs utilisent `{ "error": "…" }`. Une origine POST refusée donne `403` et un dépassement de débit donne `429`.
+
+Le cookie est `HttpOnly`, `SameSite=Lax` et `Secure` en production. La session expire après 15 minutes. Une nouvelle connexion remplace la session précédente du compte. Les limites de débit par IP restent en mémoire dans le processus Express, ce qui convient à l’instance unique de la démo.
+
+## Mission 2.2 — Espace personnel Angular
+
+L’interface en français propose l’inscription à `/inscription`, la connexion à `/connexion`, le tableau de bord à `/tableau-de-bord` et le profil à `/profil`. Les deux dernières pages vérifient la session via `/api/auth/me`. Le navigateur gère le cookie de session, sans stockage du JWT dans Angular.
+
+Pour servir la compilation Angular depuis Express en local, utiliser les commandes de démarrage ci-dessus et ouvrir `http://localhost:3000`. L’origine de développement par défaut correspond à cette adresse.
+
+Pour utiliser le rechargement à chaud d’Angular, régler `APP_ORIGIN=http://localhost:4200` dans le fichier local ignoré `backend/.env`, puis démarrer les deux processus depuis la racine dans des terminaux distincts.
+
+```bat
+npm.cmd --prefix backend run build
+npm.cmd --prefix backend start
+```
+
+```powershell
+$env:PORT = '4200'
+npm.cmd --prefix frontend start
+```
+
+Ouvrir `http://localhost:4200`. Le proxy Angular transfère `/api/**` à Express sur le port 3000 et conserve l’origine du navigateur. Pour utiliser de nouveau la compilation servie par Express sur le port 3000, retirer la valeur locale `APP_ORIGIN` ou l’ajuster à `http://localhost:3000`, puis redémarrer Express.

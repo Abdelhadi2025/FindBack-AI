@@ -13,6 +13,13 @@ test('configuration allows a local start and requires a URI in production', () =
   assert.throws(() => readConfig({ PORT: 'invalid' }), /PORT/);
   assert.throws(() => readConfig({ MONGODB_URI: 'https://example.test' }), /MONGODB_URI/);
   assert.throws(() => readConfig({ NODE_ENV: 'production' }), /MONGODB_URI/);
+  const production = { NODE_ENV: 'production', MONGODB_URI: 'mongodb://localhost/test' };
+  assert.throws(() => readConfig(production), /JWT_SECRET/);
+  const jwtSecret = 'test-secret-with-more-than-thirty-two-bytes';
+  assert.throws(() => readConfig({ ...production, JWT_SECRET: jwtSecret }), /APP_ORIGIN/);
+  assert.deepEqual(readConfig({
+    ...production, JWT_SECRET: jwtSecret, RENDER_EXTERNAL_URL: 'https://example.test',
+  }).auth, { secret: jwtSecret, origin: 'https://example.test', secure: true });
 });
 
 test('Express serves the UI and keeps API responses separate', async (context) => {
