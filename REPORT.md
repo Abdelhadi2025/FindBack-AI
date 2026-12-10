@@ -47,4 +47,13 @@ L’interface comprend les pages d’inscription et de connexion, le tableau de 
 - Vérification automatisée : 6 tests Express et 8 tests Angular réussis. Compilation TypeScript et compilation Angular de production réussies. Un premier essai Angular a échoué sur une déclaration de champs TypeScript invalide, corrigée avant la relance.
 - Chrome, format mobile : redirection sans session, inscription via le proxy, cookie HTTP-only, profil après rechargement, mot de passe invalide, connexion et déconnexion vérifiés avec Atlas. Les premiers essais du contrôle ont nécessité de fixer le port Angular à 4200 et de corriger l’encodage des sélecteurs français dans le script Windows.
 - Chrome, format bureau : connexion, accès direct au profil et déconnexion vérifiés avec la compilation Angular servie par Express. Le compte synthétique de ce parcours a été supprimé et son absence vérifiée.
-- Les valeurs de configuration sensibles vérifiées sont absentes de l’historique Git et des fichiers de travail non ignorés. Mission 2 validée localement pour revue. Déploiement Render de l’authentification en attente.
+- Les valeurs de configuration sensibles vérifiées sont absentes de l’historique Git et des fichiers de travail non ignorés.
+
+### Acceptation de Mission 2 en production
+
+**État** — Mission 2 terminée le 10 décembre 2026. Le nouveau bundle Angular et les routes d’authentification du commit `5a99d4b` ont été vérifiés sur [Render](https://findback-ai-tgu4.onrender.com).
+
+- Chrome sur HTTPS : inscription (`201`), connexion (`200`), refus d’un mot de passe invalide (`401`), accès direct au profil et rechargement du profil avec une session active. Le tableau de bord et le profil redirigent vers la connexion sans session.
+- Le cookie de session porte le préfixe `__Host-`, les attributs `Secure`, `HttpOnly`, `SameSite=Lax` et `Path=/`, sans attribut `Domain`, avec une durée de 15 minutes. La valeur du cookie est inaccessible à JavaScript.
+- La connexion invalide le cookie précédent. La déconnexion renvoie `204`, supprime le cookie et la réutilisation de la session révoquée renvoie `401`. Une écriture sans en-tête `Origin` ou avec une origine tierce renvoie `403`.
+- `GET /api/health` a renvoyé HTTP 200 avec Atlas connecté avant et après le parcours. La suppression des seuls comptes synthétiques créés pour ces contrôles a été confirmée dans Atlas. Un premier essai a été interrompu par une erreur du script d’inspection du cookie. L’essai complet a réussi après correction du script.
