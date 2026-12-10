@@ -1,0 +1,27 @@
+body {
+  margin: 0;
+  background: #f8fafc;
+  color: #0f172a;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+header, main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+a {
+  color: #1d4ed8;
+}
+
+button {
+  min-height: 44px;
+  font: inherit;
+}
