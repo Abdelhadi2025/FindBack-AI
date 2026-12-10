@@ -5,6 +5,7 @@ import express from 'express';
 import { createApp } from './app.js';
 import { Listing, type ListingInput, type ListingStore, type ListingView } from './listing.js';
 import { createListingRoutes } from './listing-routes.js';
+import { minimumEventDate, validEventDate } from './listing-service.js';
 import { apiOrigin } from './security.js';
 
 const origin = 'http://localhost:3000';
@@ -110,7 +111,8 @@ test('rejects invalid calendar dates, unknown zones, unsafe payloads, and malfor
   assert.equal(options.zones.length, 7);
   assert.deepEqual(options.zones[0], { id: 'LUCIOLES', label: 'Site des Lucioles' });
   for (const bad of [
-    { eventDate: '2025-02-29' }, { eventDate: '2024-02-29T00:00:00Z' }, { title: '' },
+    { eventDate: '2025-02-29' }, { eventDate: '2024-02-29T00:00:00Z' }, { eventDate: '2099-01-01' },
+    { eventDate: '2019-12-31' }, { title: '' },
     { zoneId: 'unknown' }, { latitude: 43.61714 }, { owner: 'other' },
     { type: { $ne: 'LOST' } }, { category: 'unknown' }, { status: 'CLOSED' }, { $set: { status: 'CLOSED' } },
   ]) {
@@ -121,6 +123,18 @@ test('rejects invalid calendar dates, unknown zones, unsafe payloads, and malfor
   }
   assert.equal((await request('/not-an-id')).status, 400);
   assert.equal(rows.size, 0);
+});
+
+test('validates the minimum and the current calendar day across Paris midnight and daylight saving time', () => {
+  const before = new Date('2026-07-04T21:59:59Z');
+  const after = new Date('2026-07-04T22:00:00Z');
+  assert.equal(validEventDate('2026-07-05', before), false);
+  assert.equal(validEventDate('2026-07-05', after), true);
+  assert.equal(validEventDate('2026-12-11', new Date('2026-12-10T23:00:00Z')), true);
+  assert.equal(validEventDate('2019-12-31', after), false);
+  assert.equal(validEventDate(minimumEventDate, after), true);
+  assert.equal(validEventDate('2024-02-29', after), true);
+  assert.equal(validEventDate('2025-02-29', after), false);
 });
 
 test('filters by type, searches only public text, and paginates results', async context => {

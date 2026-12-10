@@ -1,8 +1,8 @@
-import { Component, computed, ElementRef, inject, input, signal, viewChild } from '@angular/core';
-import { rxResource } from '@angular/core/rxjs-interop';
+import { Component, computed, effect, ElementRef, inject, input, viewChild } from '@angular/core';
+import { rxResource, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
-import { forkJoin } from 'rxjs';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { distinctUntilChanged, forkJoin, map } from 'rxjs';
 import { redirectOnSessionEnd } from '../auth.guard';
 import { Icon } from '../ui';
 import { ListingApi, listingError, type ListingQuery, type ListingType } from './listing-api';
@@ -88,12 +88,25 @@ export class ListingCatalogue {
   readonly embedded = input(false);
   private readonly results = viewChild.required<ElementRef<HTMLElement>>('results');
   private readonly api = inject(ListingApi);
-  protected readonly own = inject(ActivatedRoute).snapshot.data['own'] === true;
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  protected readonly own = this.route.snapshot.data['own'] === true;
   protected readonly notice = this.own ? this.api.takeNotice() : '';
   protected readonly filters = inject(FormBuilder).nonNullable.group({
     q: [''], type: ['' as ListingType | ''],
   });
-  protected readonly query = signal<ListingQuery>({ q: '', type: '', page: 1 });
+  protected readonly query = toSignal(this.route.queryParamMap.pipe(
+    map(params => {
+      const type = params.get('type');
+      const page = params.get('page') ?? '';
+      return {
+        q: this.own ? '' : (params.get('q') ?? '').trim().slice(0, 100),
+        type: type === 'LOST' || type === 'FOUND' ? type : '',
+        page: /^[1-9]\d{0,3}$/.test(page) && Number(page) <= 1000 ? Number(page) : 1,
+      } satisfies ListingQuery;
+    }),
+    distinctUntilChanged((a, b) => a.q === b.q && a.type === b.type && a.page === b.page),
+  ), { requireSync: true });
   protected readonly result = rxResource({
     params: () => this.query(),
     stream: ({ params }) => forkJoin({ page: this.api.list(params, this.own), options: this.api.options }),
@@ -102,11 +115,15 @@ export class ListingCatalogue {
 
   constructor() {
     if (this.own) redirectOnSessionEnd();
+    effect(() => {
+      const { q, type } = this.query();
+      this.filters.setValue({ q, type }, { emitEvent: false });
+    });
   }
 
   protected applyFilters() {
     const { q, type } = this.filters.getRawValue();
-    this.query.set({ q: q.trim(), type, page: 1 });
+    this.navigate({ q: q.trim(), type, page: 1 });
   }
   protected clearFilters() {
     this.filters.reset();
@@ -114,6 +131,14 @@ export class ListingCatalogue {
   }
   protected changePage(offset: number) {
     this.results().nativeElement.focus();
-    this.query.update(query => ({ ...query, page: query.page + offset }));
+    const query = this.query();
+    this.navigate({ ...query, page: query.page + offset });
+  }
+
+  private navigate({ q, type, page }: ListingQuery) {
+    void this.router.navigate([], {
+      relativeTo: this.route, queryParamsHandling: 'merge', preserveFragment: true,
+      queryParams: { q: q || null, type: type || null, page: page === 1 ? null : page },
+    });
   }
 }

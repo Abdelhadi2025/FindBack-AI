@@ -1,7 +1,8 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { campusZones, listingCategories, listingTypes, publicListingOptions, type ListingType } from './listing-options.js';
 import type { ListingInput, ListingPageQuery, ListingStore } from './listing.js';
-import { handleRequestError, limitRequests, logRequestFailure } from './security.js';
+import { ListingError, minimumEventDate, validEventDate } from './listing-service.js';
+import { handleRequestError, isQueryTimeout, limitRequests, logRequestFailure } from './security.js';
 
 const editable = new Set(['title', 'description', 'category', 'type', 'zoneId', 'eventDate', 'privateDetails']);
 const zoneIds = new Set<string>(campusZones.map(zone => zone.id));
@@ -28,9 +29,7 @@ function listingInput(body: unknown): ListingInput | undefined {
   if (!title || !description || privateDetails === undefined || !isListingType(type) ||
       typeof category !== 'string' || !categoryIds.has(category) ||
       typeof zoneId !== 'string' || !zoneIds.has(zoneId) ||
-      typeof eventDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return;
-  const date = new Date(eventDate + 'T00:00:00Z');
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== eventDate || eventDate.startsWith('0000')) return;
+      !validEventDate(eventDate)) return;
   return { title, description, privateDetails, type, category, zoneId, eventDate };
 }
 
@@ -58,6 +57,7 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   const json = express.json({ limit: '16kb' });
   const publicReads = limitRequests({ identifier: 'catalogue-network', windowMs: 60_000, limit: 300 });
   router.use((_request, response, next) => {
+    response.locals.area = 'listings';
     response.set('Cache-Control', 'no-store');
     next();
   });
@@ -69,7 +69,16 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
     if (objectId.test(id)) next();
     else response.status(400).json({ error: 'Invalid listing ID.' });
   });
-  router.get('/options', (_request, response) => { response.json(publicListingOptions); });
+  router.get('/options', (_request, response) => { response.json({ ...publicListingOptions, minimumEventDate }); });
+
+  const matchDraftAccount: RequestHandler = (request, response, next) => {
+    const expected = request.get('X-Expected-Account');
+    if (expected !== undefined && expected !== response.locals.user.id) {
+      next(new ListingError('SESSION_ACCOUNT_CHANGED'));
+      return;
+    }
+    next();
+  };
 
   const catalogue = (own: boolean): RequestHandler => async (request, response) => {
     const query = listingQuery(request.query, own);
@@ -91,7 +100,7 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   router.get('/mine/:id', detail(true));
   router.get('/:id', publicReads, available, detail(false));
 
-  router.post('/', requireAuth, available, json, async (request: Request, response: Response) => {
+  router.post('/', requireAuth, matchDraftAccount, available, json, async (request: Request, response: Response) => {
     const input = listingInput(request.body);
     if (!input) {
       response.status(400).json({ error: 'Invalid listing fields.' });
@@ -100,7 +109,7 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
     const listing = await store.create(response.locals.user.id, input);
     response.location(`/api/listings/mine/${listing.id}`).status(201).json({ listing });
   });
-  router.put('/:id', requireAuth, available, json, async (request: Request<{ id: string }>, response: Response) => {
+  router.put('/:id', requireAuth, matchDraftAccount, available, json, async (request: Request<{ id: string }>, response: Response) => {
     const input = listingInput(request.body);
     if (!input) {
       response.status(400).json({ error: 'Invalid listing fields.' });
@@ -121,8 +130,13 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   });
 
   const handleError: ErrorRequestHandler = (error, request, response, next) => {
-    if (error?.code === 50 || error?.name === 'MongoOperationTimeoutError') {
-      logRequestFailure(response, 'request_failed');
+    if (error instanceof ListingError) {
+      if (error.retryAfter !== undefined) response.set('Retry-After', String(error.retryAfter));
+      response.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
+    if (isQueryTimeout(error)) {
+      logRequestFailure(request, response, 'request_failed', 503, error);
       response.status(503).json({ error: 'Listings temporarily unavailable.' });
       return;
     }

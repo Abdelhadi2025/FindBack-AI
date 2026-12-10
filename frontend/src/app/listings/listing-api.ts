@@ -20,7 +20,7 @@ export interface Listing extends ListingInput {
   updatedAt: string;
 }
 export interface ListingOption { id: string; label: string }
-export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[] }
+export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[]; minimumEventDate: string }
 export interface ListingPage { items: Listing[]; page: number; limit: number; total: number }
 export interface ListingQuery { page: number; type: ListingType | ''; q: string }
 
@@ -48,10 +48,11 @@ export class ListingApi {
     return own ? this.protected(request) : request;
   }
 
-  save(input: ListingInput, id?: string) {
+  save(input: ListingInput, id?: string, expectedAccount?: string) {
+    const options = expectedAccount ? { headers: { 'X-Expected-Account': expectedAccount } } : {};
     const request = id
-      ? this.http.put<{ listing: Listing }>(this.base + '/' + encodeURIComponent(id), input)
-      : this.http.post<{ listing: Listing }>(this.base, input);
+      ? this.http.put<{ listing: Listing }>(this.base + '/' + encodeURIComponent(id), input, options)
+      : this.http.post<{ listing: Listing }>(this.base, input, options);
     return this.protected(request.pipe(map(response => response.listing)));
   }
 
@@ -84,6 +85,15 @@ export function listingLabel(options: ListingOption[], id: string) {
 
 export function listingError(error: unknown) {
   const status = error instanceof HttpErrorResponse ? error.status : 0;
+  if (error instanceof HttpErrorResponse) {
+    switch (error.error?.code) {
+      case 'LISTING_ACTIVE_LIMIT': return 'Vous avez atteint le nombre maximal d’annonces actives. Clôturez une annonce pour en publier une autre.';
+      case 'LISTING_WRITE_LIMIT': return 'Vous avez atteint la limite de modifications. Réessayez plus tard.';
+      case 'LISTING_CLOSED': return 'Une annonce clôturée ne peut plus être modifiée.';
+      case 'LISTING_TYPE_IMMUTABLE': return 'Le type de l’annonce ne peut plus être modifié après publication.';
+      case 'SESSION_ACCOUNT_CHANGED': return 'Reconnectez-vous au compte qui a commencé ce formulaire.';
+    }
+  }
   switch (status) {
     case 400: return 'Vérifiez les informations saisies.';
     case 401: return 'Votre session a pris fin. Reconnectez-vous pour continuer.';

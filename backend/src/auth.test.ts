@@ -11,7 +11,7 @@ const secret = 'test-fixture-secret-with-no-deployment-value';
 const email = 'person@example.test';
 const password = 'Synthetic test passphrase';
 
-async function fixture(context: TestContext) {
+async function fixture(context: TestContext, now?: () => number) {
   const rows = new Map<string, PublicUser & { passwordHash: string; sessionId?: string }>();
   const sensitiveFailure = 'synthetic diagnostics that must never appear in output';
   let failSessionLookup = false;
@@ -42,7 +42,7 @@ async function fixture(context: TestContext) {
     },
   };
   let ready = true;
-  const server = createApp('.', () => ready, { origin, secure: true, auth: { secret, ready: () => ready, users } })
+  const server = createApp('.', () => ready, { origin, secure: true, auth: { secret, ready: () => ready, users, now } })
     .listen(0, '127.0.0.1');
   await once(server, 'listening');
   context.after(() => new Promise<void>(resolve => server.close(() => resolve())));
@@ -97,6 +97,52 @@ test('registers, authenticates, rotates and revokes sessions without exposing cr
   assert(sessionCookie(logout).endsWith('='));
   assert.equal((await send('me', { headers: { Cookie: cookie } })).status, 401);
   assert.equal((await post('logout')).status, 204);
+});
+
+test('renews active cookies near their idle deadline within the absolute session lifetime', async context => {
+  const start = 1_800_000_000;
+  let now = start;
+  const { send, post } = await fixture(context, () => now);
+  const cookie = sessionCookie(await post('register', { email, password }));
+  const headers = { Cookie: cookie };
+  assert.equal((await post('renew', {}, { ...headers, Origin: 'https://other.test' })).status, 403);
+  const early = await post('renew', {}, headers);
+  assert.equal(early.status, 200);
+  assert.equal(early.headers.has('set-cookie'), false);
+  now += 650;
+  const renewal = await post('renew', {}, headers);
+  assert.equal(renewal.status, 200);
+  assert.equal(renewal.headers.get('x-session-ttl'), '900');
+  const renewed = sessionCookie(renewal);
+  assert(!renewed.includes(cookie));
+  now = start + 900;
+  assert.equal((await post('renew', {}, headers)).status, 401);
+  assert.equal((await send('me', { headers: { Cookie: renewed } })).status, 200);
+
+  const claims = jwt.decode(renewed.split('=')[1]);
+  assert(claims && typeof claims !== 'string');
+  // Seed the last idle window directly so this test need not simulate eight hours of activity.
+  const maximum = start + 8 * 60 * 60;
+  now = maximum - 600;
+  const late = jwt.sign({ startedAt: start, iat: now - 650, exp: now + 250 }, secret, {
+    subject: claims.sub, jwtid: claims.jti, issuer: 'findback-ai', audience: 'findback-web',
+  });
+  const final = await post('renew', {}, { Cookie: '__Host-findback_session=' + late });
+  assert.equal(final.status, 200);
+  assert.equal(final.headers.get('x-session-ttl'), '600');
+  assert.equal(final.headers.get('x-session-renewable'), 'false');
+  const finalCookie = sessionCookie(final);
+  now = maximum - 1;
+  assert.equal((await post('renew', {}, { Cookie: finalCookie })).headers.has('set-cookie'), false);
+  now = maximum;
+  assert.equal((await post('renew', {}, { Cookie: finalCookie })).status, 401);
+
+  const login = sessionCookie(await post('login', { email, password }));
+  now += 650;
+  const fresh = sessionCookie(await post('renew', {}, { Cookie: login }));
+  assert.equal((await post('logout', {}, { Cookie: fresh })).status, 204);
+  assert.equal((await post('renew', {}, { Cookie: login })).status, 401);
+  assert.equal((await post('renew', {}, { Cookie: fresh })).status, 401);
 });
 
 test('validates input and uses the unique-email conflict path under concurrent registrations', async context => {
@@ -201,6 +247,7 @@ test('clears the cookie during an outage and logs a correlation ID without claim
   assert.equal((await response.json()).code, 'SESSION_REVOCATION_UNCONFIRMED');
   assert.deepEqual(JSON.parse(logs.mock.calls[0].arguments[0]), {
     event: 'session_revocation_unconfirmed', requestId: response.headers.get('x-request-id'),
+    area: 'auth', method: 'POST', status: 503, reason: 'unexpected',
   });
   setAvailable(true);
   assert.equal((await send('me', { headers: { Cookie: cookie } })).status, 200);
@@ -221,5 +268,6 @@ test('returns a generic server error and logs only an allowlisted event and requ
   assert(!entry.includes(sensitiveFailure));
   assert.deepEqual(JSON.parse(entry), {
     event: 'request_failed', requestId: response.headers.get('x-request-id'),
+    area: 'auth', method: 'GET', status: 500, reason: 'unexpected',
   });
 });

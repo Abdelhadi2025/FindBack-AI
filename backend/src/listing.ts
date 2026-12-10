@@ -17,6 +17,8 @@ export interface ListingInput {
 interface ListingRecord extends ListingInput {
   owner: Types.ObjectId;
   status: ListingStatus;
+  textInputVersion: number;
+  matchInputVersion: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -25,17 +27,21 @@ const schema = new Schema<ListingRecord>({
   title: { type: String, required: true, trim: true, maxlength: 120 },
   description: { type: String, required: true, trim: true, maxlength: 2000 },
   category: { type: String, required: true, enum: listingCategories.map(category => category.id) },
-  type: { type: String, required: true, enum: listingTypes },
+  type: { type: String, required: true, enum: listingTypes, immutable: true },
   zoneId: { type: String, required: true, enum: campusZones.map(zone => zone.id) },
   eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
   privateDetails: { type: String, default: '', trim: true, maxlength: 500, select: false },
   owner: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true, select: false },
   status: { type: String, enum: listingStatuses, required: true, default: 'ACTIVE' },
+  textInputVersion: { type: Number, default: 0, select: false },
+  matchInputVersion: { type: Number, default: 0, select: false },
 }, { timestamps: true, autoIndex: false, bufferCommands: false });
 
 schema.index({ status: 1, createdAt: -1, _id: -1 });
 schema.index({ status: 1, type: 1, createdAt: -1, _id: -1 });
 schema.index({ owner: 1, createdAt: -1, _id: -1 });
+schema.index({ owner: 1, status: 1 });
+schema.index({ status: 1, type: 1, eventDate: 1, _id: 1 });
 schema.index({ status: 1, title: 'text', description: 'text' }, {
   default_language: 'french', weights: { title: 3, description: 1 },
 });
@@ -63,10 +69,10 @@ export interface ListingStore {
 }
 
 const publicFields = 'title description category type zoneId eventDate status createdAt updatedAt';
-const ownerFields = publicFields + ' privateDetails';
-const queryDeadlineMs = 2_000;
+export const ownerFields = publicFields + ' privateDetails';
+export const queryDeadlineMs = 2_000;
 
-function view(row: Omit<ListingRecord, 'owner' | 'privateDetails'> & {
+export function listingView(row: Omit<ListingRecord, 'owner' | 'privateDetails' | 'textInputVersion' | 'matchInputVersion'> & {
   _id: Types.ObjectId;
   privateDetails?: string;
 }, own = false): ListingView {
@@ -77,7 +83,7 @@ function view(row: Omit<ListingRecord, 'owner' | 'privateDetails'> & {
   };
 }
 
-export const mongoListings: ListingStore = {
+export const mongoListingReads: Pick<ListingStore, 'list' | 'get'> = {
   async list({ page, limit, type, q }, owner) {
     const filter: QueryFilter<ListingRecord> = owner ? { owner } : { status: 'ACTIVE' };
     if (type) filter.type = type;
@@ -87,30 +93,12 @@ export const mongoListings: ListingStore = {
         .skip((page - 1) * limit).limit(limit).maxTimeMS(queryDeadlineMs).lean(),
       Listing.countDocuments(filter).maxTimeMS(queryDeadlineMs),
     ]);
-    return { items: rows.map(row => view(row)), total };
+    return { items: rows.map(row => listingView(row)), total };
   },
   async get(id, owner) {
     const filter: QueryFilter<ListingRecord> = owner ? { _id: id, owner } : { _id: id, status: 'ACTIVE' };
     const row = await Listing.findOne(filter).select(owner ? ownerFields : publicFields)
       .maxTimeMS(queryDeadlineMs).lean();
-    return row && view(row, !!owner);
-  },
-  async create(owner, input) {
-    return view(await Listing.create({ ...input, owner }), true);
-  },
-  async update(id, owner, input) {
-    const row = await Listing.findOneAndUpdate({ _id: id, owner }, { $set: input }, {
-      returnDocument: 'after', runValidators: true,
-    }).select(ownerFields).maxTimeMS(queryDeadlineMs).lean();
-    return row && view(row, true);
-  },
-  async close(id, owner) {
-    const row = await Listing.findOneAndUpdate({ _id: id, owner, status: 'ACTIVE' }, { $set: { status: 'CLOSED' } }, {
-      returnDocument: 'after', runValidators: true,
-    }).select(ownerFields).maxTimeMS(queryDeadlineMs).lean();
-    return row ? view(row, true) : this.get(id, owner);
-  },
-  async remove(id, owner) {
-    return (await Listing.deleteOne({ _id: id, owner }).maxTimeMS(queryDeadlineMs)).deletedCount === 1;
+    return row && listingView(row, !!owner);
   },
 };

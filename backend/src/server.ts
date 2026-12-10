@@ -1,9 +1,10 @@
 import mongoose from 'mongoose';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
-import { readConfig } from './config.js';
+import { readConfig, readListingLimits } from './config.js';
 import { mongoUsers, User } from './user.js';
-import { Listing, mongoListings } from './listing.js';
+import { Listing } from './listing.js';
+import { createListingService } from './listing-service.js';
 
 const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
 const angularDirectory = fileURLToPath(
@@ -57,7 +58,7 @@ const auth = secret ? {
   users: mongoUsers,
   ready: () => databaseReady() && authIndexesReady,
 } : undefined;
-const listings = { store: mongoListings, ready: () => databaseReady() && listingIndexesReady };
+const listings = { store: createListingService(readListingLimits(process.env)), ready: () => databaseReady() && listingIndexesReady };
 const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth, listings });
 app.listen(port, '0.0.0.0', () => {
   console.info(`FindBack AI listening on port ${port}.`);

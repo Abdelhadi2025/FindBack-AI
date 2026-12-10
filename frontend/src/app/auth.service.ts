@@ -1,5 +1,6 @@
 import { HttpClient, HttpErrorResponse, type HttpResponse } from '@angular/common/http';
-import { DestroyRef, Injectable, NgZone, inject, signal } from '@angular/core';
+import { DOCUMENT, DestroyRef, Injectable, NgZone, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { catchError, finalize, map, of, shareReplay, tap, throwError, type Observable } from 'rxjs';
 
 export interface Account {
@@ -20,12 +21,24 @@ export class AuthService {
   private readonly ended = signal(false);
   readonly sessionEnded = this.ended.asReadonly();
   private readonly zone = inject(NgZone);
+  private readonly destroyRef = inject(DestroyRef);
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private pendingCheck?: Observable<Account | null>;
   private sessionVersion = 0;
+  private expiresAt = 0;
+  private renewable = false;
+  private renewing = false;
+  private nextRenewalAttempt = 0;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.expiryTimer));
+    const document = inject(DOCUMENT);
+    const events = ['pointerdown', 'keydown', 'input'];
+    const activity = () => this.renewOnActivity();
+    this.zone.runOutsideAngular(() => events.forEach(event => document.addEventListener(event, activity, { passive: true })));
+    this.destroyRef.onDestroy(() => {
+      clearTimeout(this.expiryTimer);
+      events.forEach(event => document.removeEventListener(event, activity));
+    });
   }
 
   checkSession(): Observable<Account | null> {
@@ -50,9 +63,13 @@ export class AuthService {
     return this.pendingCheck = check;
   }
 
-  authenticate(action: 'login' | 'register', credentials: Credentials) {
-    return this.http.post<{ user: Account }>(`/api/auth/${action}`, credentials, { observe: 'response' }).pipe(
+  authenticate(action: 'login' | 'register', credentials: Credentials, expectedAccount?: string) {
+    const headers = expectedAccount ? { 'X-Expected-Account': expectedAccount } : undefined;
+    return this.http.post<{ user: Account }>(`/api/auth/${action}`, credentials, { observe: 'response', headers }).pipe(
       tap(response => {
+        if (expectedAccount && response.body?.user.id !== expectedAccount) {
+          throw new HttpErrorResponse({ status: 401 });
+        }
         this.clearSession();
         this.ended.set(false);
         this.applySession(response);
@@ -79,10 +96,43 @@ export class AuthService {
     this.account.set(response.body?.user ?? null);
     clearTimeout(this.expiryTimer);
     const ttl = response.headers.get('X-Session-Ttl');
+    this.expiresAt = 0;
+    this.renewable = response.headers.get('X-Session-Renewable') === 'true';
     if (ttl === null || !/^\d{1,3}$/.test(ttl)) return;
+    this.expiresAt = Date.now() + Number(ttl) * 1000;
     this.expiryTimer = this.zone.runOutsideAngular(() => setTimeout(() => {
-      this.zone.run(() => this.expireSession());
+      if (!this.renewing) this.zone.run(() => this.expireSession());
     }, Number(ttl) * 1000));
+  }
+
+  private renewOnActivity() {
+    const now = Date.now();
+    const remaining = this.expiresAt - now;
+    if (!this.account() || !this.renewable || remaining <= 0 || remaining > 300_000 ||
+        this.renewing || now < this.nextRenewalAttempt) return;
+    this.renewing = true;
+    this.nextRenewalAttempt = now + 15_000;
+    const version = this.sessionVersion;
+    this.http.post<{ user: Account }>('/api/auth/renew', {}, { observe: 'response', timeout: 5000 }).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => {
+        this.renewing = false;
+        if (version === this.sessionVersion && this.expiresAt <= Date.now()) this.zone.run(() => this.expireSession());
+      }),
+    ).subscribe({
+      next: response => this.zone.run(() => {
+        if (version !== this.sessionVersion) return;
+        if (response.body?.user.id !== this.account()?.id) {
+          this.expireSession();
+          return;
+        }
+        this.sessionVersion++;
+        this.applySession(response);
+      }),
+      error: (error: HttpErrorResponse) => {
+        if (version === this.sessionVersion && error.status === 401) this.zone.run(() => this.expireSession());
+      },
+    });
   }
 
   expireSession() {
@@ -94,6 +144,9 @@ export class AuthService {
     clearTimeout(this.expiryTimer);
     this.sessionVersion++;
     this.pendingCheck = undefined;
+    this.expiresAt = 0;
+    this.renewable = false;
+    this.nextRenewalAttempt = 0;
     this.account.set(null);
   }
 }

@@ -1,7 +1,7 @@
 import express from 'express';
 import { extname, join } from 'node:path';
 import { createAuth, type AuthOptions } from './auth.js';
-import { apiOrigin, handleRequestError, securityHeaders } from './security.js';
+import { apiOrigin, handleRequestError, requestCorrelation, securityHeaders } from './security.js';
 import { createListingRoutes } from './listing-routes.js';
 import type { ListingStore } from './listing.js';
 
@@ -24,7 +24,7 @@ export function createApp(
   // Public Render ingress is Cloudflare followed by Render's forwarding layers.
   if (renderProxy) app.set('trust proxy', 3);
   app.use(securityHeaders(secure));
-  app.use('/api', apiOrigin(origin));
+  app.use('/api', requestCorrelation, apiOrigin(origin));
 
   app.get('/api/health', (_request, response) => {
     const connected = databaseReady();

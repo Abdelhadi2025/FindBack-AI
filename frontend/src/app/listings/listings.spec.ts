@@ -8,6 +8,7 @@ import { of, Subject } from 'rxjs';
 import { vi } from 'vitest';
 import { ListingApi, type Listing, type ListingQuery } from './listing-api';
 import { ListingCatalogue } from './listing-catalogue';
+import { parisToday, validEventDate } from './listing-calendar';
 import { ListingDetail } from './listing-detail';
 import { ListingForm } from './listing-form';
 
@@ -17,6 +18,7 @@ const item: Listing = {
   privateDetails: 'Marque confidentielle', createdAt: '2024-03-01T10:00:00Z', updatedAt: '2024-03-01T10:00:00Z',
 };
 const options = {
+  minimumEventDate: '2020-01-01',
   zones: [{ id: 'LUCIOLES', label: 'Site des Lucioles' }],
   categories: [{ id: 'KEYS', label: 'Clés et badges' }],
 };
@@ -67,15 +69,41 @@ it('shows type and French zone labels, applies catalogue filters and advances a 
   api.list.mockReturnValueOnce(pending);
   next.focus();
   next.click();
-  harness.detectChanges();
-  expect(results?.getAttribute('aria-busy')).toBe('true');
   expect(document.activeElement).toBe(results);
+  await vi.waitFor(() => {
+    harness.detectChanges();
+    expect(results?.getAttribute('aria-busy')).toBe('true');
+    expect(api.list).toHaveBeenLastCalledWith({ page: 2, type: 'LOST', q: 'clefs' }, false);
+  });
   pending.next({ items: [item], page: 2, limit: 1, total: 2 });
   pending.complete();
   await harness.fixture.whenStable();
   expect(api.list).toHaveBeenLastCalledWith({ page: 2, type: 'LOST', q: 'clefs' }, false);
   expect(document.activeElement).toBe(results);
   expect(results?.getAttribute('aria-busy')).toBe('false');
+  expect(TestBed.inject(Router).url).toBe('/annonces?q=clefs&type=LOST&page=2');
+});
+
+it('restores URL-driven search, filter and pagination on direct access and subsequent navigation', async () => {
+  const api = setup();
+  const harness = await RouterTestingHarness.create('/annonces?q=badge&type=FOUND&page=2');
+  await harness.fixture.whenStable();
+  expect(api.list).toHaveBeenLastCalledWith({ page: 2, type: 'FOUND', q: 'badge' }, false);
+  expect(harness.routeNativeElement?.querySelector<HTMLInputElement>('#listing-search')?.value).toBe('badge');
+  await harness.navigateByUrl('/annonces?q=clefs&type=LOST&page=0');
+  await harness.fixture.whenStable();
+  expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'LOST', q: 'clefs' }, false);
+  expect(harness.routeNativeElement?.querySelector<HTMLSelectElement>('#listing-filter-type')?.value).toBe('LOST');
+});
+
+it('validates dates against the Paris calendar and the API minimum', () => {
+  const before = parisToday(new Date('2026-07-04T21:59:59Z'));
+  const after = parisToday(new Date('2026-07-04T22:00:00Z'));
+  expect(validEventDate('2026-07-05', options.minimumEventDate, before)).toBe(false);
+  expect(validEventDate('2026-07-05', options.minimumEventDate, after)).toBe(true);
+  expect(validEventDate('2019-12-31', options.minimumEventDate, after)).toBe(false);
+  expect(validEventDate('2020-01-01', options.minimumEventDate, after)).toBe(true);
+  expect(validEventDate('2025-02-29', options.minimumEventDate, after)).toBe(false);
 });
 
 it('preserves the ISO calendar day on cards and detail pages in the runtime timezone', async () => {
@@ -129,7 +157,7 @@ it('validates the publish form and submits the selected zone ID rather than coor
   expect(api.save).toHaveBeenCalledWith({
     title: item.title, description: item.description, eventDate: item.eventDate, zoneId: item.zoneId,
     category: item.category, type: item.type, privateDetails: '',
-  }, undefined);
+  }, undefined, undefined);
   expect(TestBed.inject(Router).url).toBe('/mes-annonces/' + item.id);
   expect(harness.routeNativeElement?.querySelector('[role=status]')?.textContent).toContain('publiée');
 });

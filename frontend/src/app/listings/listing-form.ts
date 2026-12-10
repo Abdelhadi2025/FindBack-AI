@@ -1,14 +1,16 @@
-import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize, forkJoin, map, of } from 'rxjs';
-import { redirectOnSessionEnd } from '../auth.guard';
+import { AuthService } from '../auth.service';
 import { ListingApi, listingError, type ListingType } from './listing-api';
-import { ListingLoading } from './listing-ui';
+import { parisToday, validEventDate } from './listing-calendar';
+import { ListingReauth } from './listing-reauth';
+import { CalendarDate, ListingLoading } from './listing-ui';
 
 @Component({
-  imports: [ReactiveFormsModule, RouterLink, ListingLoading],
+  imports: [ReactiveFormsModule, RouterLink, CalendarDate, ListingLoading, ListingReauth],
   template: `
     <section class="listing-page listing-editor wrap" aria-labelledby="listing-form-title">
       <a class="listing-back" routerLink="/mes-annonces">Mes annonces</a>
@@ -16,14 +18,21 @@ import { ListingLoading } from './listing-ui';
         <h1 id="listing-form-title">{{ id() ? 'Modifier l’annonce' : 'Publier une annonce' }}</h1>
         <p class="muted">Décrivez l’objet et indiquez la zone approximative où il a été perdu ou trouvé.</p>
       </div></header>
+      @if (needsReauth() && draftAccount; as account) {
+        <fb-listing-reauth [account]="account" (restored)="resume()" />
+      }
+      @if (restored()) { <p class="feedback" role="status">Session rétablie. Vous pouvez enregistrer vos saisies.</p> }
       @if (data.isLoading()) {
         <fb-listing-loading />
       } @else if (data.error()) {
         <div class="panel listing-feedback">
           <p role="alert">{{ message(data.error()) }}</p>
-          <button type="button" class="button secondary" (click)="data.reload()">Réessayer</button>
+          @if (!needsReauth()) { <button type="button" class="button secondary" (click)="data.reload()">Réessayer</button> }
         </div>
       } @else if (data.value(); as loaded) {
+        @if (loaded.listing?.status === 'CLOSED') {
+          <p class="feedback" role="status">Une annonce clôturée ne peut plus être modifiée.</p>
+        } @else {
         <form class="panel listing-form" [formGroup]="form" [attr.aria-busy]="saving()" (ngSubmit)="save()" novalidate>
           <div class="listing-form-grid">
             <div class="field">
@@ -32,6 +41,7 @@ import { ListingLoading } from './listing-ui';
                 <option value="LOST">Objet perdu</option>
                 <option value="FOUND">Objet trouvé</option>
               </select>
+              @if (id()) { <p class="muted hint">Le type est fixé lors de la publication.</p> }
             </div>
             <div class="field">
               <label for="listing-category">Catégorie</label>
@@ -58,9 +68,9 @@ import { ListingLoading } from './listing-ui';
             </div>
             <div class="field">
               <label for="listing-date">Date de l’événement</label>
-              <input id="listing-date" type="date" formControlName="eventDate"
+              <input id="listing-date" type="date" formControlName="eventDate" [attr.min]="loaded.options.minimumEventDate" [attr.max]="today()"
                 [attr.aria-invalid]="invalid('eventDate')" [attr.aria-describedby]="invalid('eventDate') ? 'listing-date-error' : null">
-              @if (invalid('eventDate')) { <p class="field-error" id="listing-date-error">Saisissez une date valide.</p> }
+              @if (invalid('eventDate')) { <p class="field-error" id="listing-date-error">Saisissez une date du {{ loaded.options.minimumEventDate | calendarDate }} à aujourd’hui, heure de Paris.</p> }
             </div>
           </div>
           <div class="field">
@@ -84,12 +94,13 @@ import { ListingLoading } from './listing-ui';
           </div>
           @if (error()) { <p class="feedback error" role="alert">{{ error() }}</p> }
           <div class="listing-controls">
-            <button type="submit" class="button primary" [disabled]="saving()" [attr.aria-busy]="saving()">
+            <button #saveButton type="submit" class="button primary" [disabled]="saving() || needsReauth()" [attr.aria-busy]="saving()">
               {{ saving() ? 'Enregistrement…' : id() ? 'Enregistrer les modifications' : 'Publier l’annonce' }}
             </button>
             <a class="button secondary" [routerLink]="id() ? ['/mes-annonces', id()] : ['/mes-annonces']">Annuler</a>
           </div>
         </form>
+        }
       }
     </section>
   `,
@@ -98,7 +109,14 @@ export class ListingForm {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly api = inject(ListingApi);
+  private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly saveButton = viewChild<ElementRef<HTMLButtonElement>>('saveButton');
+  protected readonly draftAccount = this.auth.user();
+  protected readonly needsReauth = computed(() => !!this.draftAccount && this.auth.user()?.id !== this.draftAccount.id);
+  protected readonly restored = signal(false);
+  protected readonly today = signal(parisToday());
   protected readonly id = toSignal(this.route.paramMap.pipe(map(params => params.get('id'))), {
     initialValue: this.route.snapshot.paramMap.get('id'),
   });
@@ -106,7 +124,10 @@ export class ListingForm {
     type: ['LOST' as ListingType, Validators.required],
     category: ['', Validators.required],
     zoneId: ['', Validators.required],
-    eventDate: ['', [Validators.required, Validators.pattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)]],
+    eventDate: ['', [Validators.required, control => {
+      const minimum = this.data?.hasValue() ? this.data.value().options.minimumEventDate : undefined;
+      return minimum && !validEventDate(control.value, minimum) ? { eventDate: true } : null;
+    }]],
     title: ['', [Validators.required, Validators.maxLength(120)]],
     description: ['', [Validators.required, Validators.maxLength(2000)]],
     privateDetails: ['', Validators.maxLength(500)],
@@ -123,17 +144,25 @@ export class ListingForm {
   protected readonly message = listingError;
 
   constructor() {
-    redirectOnSessionEnd();
     effect(() => {
       if (!this.data.hasValue()) return;
       const listing = this.data.value().listing;
       if (listing) {
         const { type, category, zoneId, eventDate, title, description, privateDetails } = listing;
         this.form.reset({ type, category, zoneId, eventDate, title, description, privateDetails: privateDetails ?? '' });
+        this.form.controls.type.disable();
       } else {
+        this.form.controls.type.enable();
         this.form.reset();
       }
     });
+  }
+
+  protected resume() {
+    this.error.set('');
+    this.restored.set(true);
+    if (this.data.error()) this.data.reload();
+    else afterNextRender(() => this.saveButton()?.nativeElement.focus(), { injector: this.injector });
   }
 
   protected invalid(name: keyof typeof this.form.controls) {
@@ -142,7 +171,9 @@ export class ListingForm {
   }
 
   protected save() {
-    if (this.saving()) return;
+    if (this.saving() || this.needsReauth()) return;
+    this.today.set(parisToday());
+    this.form.controls.eventDate.updateValueAndValidity();
     const { title, description, privateDetails } = this.form.getRawValue();
     this.form.patchValue({ title: title.trim(), description: description.trim(), privateDetails: privateDetails.trim() });
     this.error.set('');
@@ -154,7 +185,7 @@ export class ListingForm {
 
     const id = this.id();
     this.saving.set(true);
-    this.api.save(this.form.getRawValue(), id ?? undefined).pipe(
+    this.api.save(this.form.getRawValue(), id ?? undefined, this.draftAccount?.id).pipe(
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.saving.set(false)),
     ).subscribe({

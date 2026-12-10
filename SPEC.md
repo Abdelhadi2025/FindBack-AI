@@ -54,6 +54,8 @@ Help people recover lost belongings through automatic, explainable matching of l
 
 Required: title, description, category, type (LOST/FOUND), approximate location and event date. Optional: one photo and private distinguishing details. Contact details for sharing and consent belong to the contact request. System-managed: report ID, author, timestamps, report status and analysis status.
 
+Event dates are civil dates from `2020-01-01` through the current day in `Europe/Paris`, inclusive. The minimum accommodates historical campus reports while rejecting implausible dates. The type is fixed at publication. Existing reports retain their stored event date for display and must meet the current date rule when edited.
+
 Use a small controlled list of locations with known approximate coordinates for the campus/nearby pilot. Do not require GPS or display a precise home address. Do not publish serial numbers, identity documents, wallet contents or other ownership secrets. Photos should not expose personal information.
 
 #### SophiaTech pilot zones
@@ -73,6 +75,8 @@ These are project-approved approximate reference points for the pilot, supplied 
 ### 5.2 Lifecycle and contact
 
 Reports: ACTIVE → CLOSED; authors may delete their own reports. CLOSED and deleted reports are excluded from matching.
+
+Only active reports can be edited. A closed report or attempted type change returns `409` to the author. The pilot starts at 20 effective listing writes per rolling hour and 10 active listings per account, both configurable. Closing or deleting releases an active slot. Validation failures, no-ops and rejected transactions leave the quota unchanged. The quota decision and write must be atomic.
 
 Text and photo analysis each follow PENDING → PROCESSING → COMPLETED or FAILED. Photo analysis is skipped when there is no photo. The author may retry failed analysis, and abandoned processing must be recoverable. Editing the title or description invalidates the text embedding. Replacing or removing the photo invalidates its visual attributes. Queue fresh analysis for changed inputs that still exist and ignore late results for outdated inputs. Date or location changes refresh scores using cached evidence.
 
@@ -140,6 +144,8 @@ Show up to five candidates ordered by descending overall score, then evidence co
 
 Save reports independently of AI availability. Cache successful embeddings by title, description and embedding model, and visual attributes by sanitized photo content, multimodal model and extraction schema version. Reuse the current cache entries when ranking and retry only failed analysis. Use timeouts, validate provider responses, keep API secrets server-side and limit repeated requests. Send only the public title and description for embeddings and only the sanitized photo for visual extraction. Keep contact details and private ownership evidence out of both requests.
 
+Text changes advance the text input version atomically with the report edit. Date, location and category changes advance the matching version without invalidating the text embedding. Accept results only through a conditional write for the current relevant input version and an active report. Before enabling provider calls, reserve a separate persistent provider budget and deduplicate work by report, input identity, and model across retries and workers. Report write limits provide an additional bound on user-driven changes.
+
 ### 7.7 Evaluation
 
 Use synthetic pairs covering paraphrases, similar-looking unrelated items, incompatible dates, distant locations, missing photos and unknown attributes. Review false positives and false negatives. Record limitations and any threshold changes in REPORT.md.
@@ -147,6 +153,7 @@ Use synthetic pairs covering paraphrases, similar-looking unrelated items, incom
 ## 8. Non-functional Requirements
 
 - Security: hash passwords; verify JWTs and expiration server-side; enforce object ownership and request participant access; validate inputs and image types/sizes; rate-limit sensitive and AI endpoints; keep secrets out of source control; use HTTPS in deployment.
+- Sessions: expire after 15 minutes without renewal and after at most eight hours from sign-in. Allow same-origin renewal within five minutes of expiry for a valid, unrevoked session. Rotate sessions on sign-in and revoke them on logout. Recover an interrupted listing editor with same-account reauthentication and an in-memory draft.
 - Privacy: minimize public data, use approximate locations, keep ownership evidence private, require explicit consent for contact sharing, strip image metadata before storage or display, and remove associated images/data on deletion according to a documented policy.
 - Usability: responsive layout, clear navigation, accessible labels, keyboard-operable controls, loading/empty/error states and understandable feedback.
 - Performance: paginated catalogue, bounded upload size (initially 5 MB), cached AI analysis and bounded candidate comparisons for the pilot.

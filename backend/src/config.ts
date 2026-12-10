@@ -31,3 +31,15 @@ export function readConfig(env: NodeJS.ProcessEnv) {
 
   return { port, mongoUri, secret, origin, secure, renderProxy };
 }
+
+export function readListingLimits(env: NodeJS.ProcessEnv) {
+  function limit(name: string, fallback: number) {
+    const raw = env[name];
+    if (raw === undefined) return fallback;
+    if (!/^[1-9]\d{0,3}$/.test(raw) || Number(raw) > 1000) {
+      throw new Error(`${name} must be an integer between 1 and 1000.`);
+    }
+    return Number(raw);
+  }
+  return { writesPerHour: limit('LISTING_WRITES_PER_HOUR', 20), activePerAccount: limit('LISTING_ACTIVE_LIMIT', 10) };
+}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import type { ErrorRequestHandler, RequestHandler, Response } from 'express';
+import type { ErrorRequestHandler, Request, RequestHandler, Response } from 'express';
 import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
 
 export function limitRequests(options: Partial<Options>) {
@@ -55,14 +55,30 @@ export function apiOrigin(origin: string): RequestHandler {
   };
 }
 
-export function logRequestFailure(response: Response, event: 'request_failed' | 'session_revocation_unconfirmed') {
-  const requestId = randomUUID();
-  if (!response.headersSent) response.set('X-Request-Id', requestId);
-  console.error(JSON.stringify({ event, requestId }));
+export const requestCorrelation: RequestHandler = (_request, response, next) => {
+  response.set('X-Request-Id', randomUUID());
+  next();
+};
+
+export function isQueryTimeout(error: unknown) {
+  return !!error && typeof error === 'object' && (
+    ('code' in error && error.code === 50) || ('name' in error && error.name === 'MongoOperationTimeoutError')
+  );
 }
 
-export const handleRequestError: ErrorRequestHandler = (_error, _request, response, _next) => {
-  logRequestFailure(response, 'request_failed');
+export function logRequestFailure(
+  request: Request, response: Response, event: 'request_failed' | 'session_revocation_unconfirmed', status: number, error: unknown,
+) {
+  const requestId = response.get('X-Request-Id') ?? randomUUID();
+  if (!response.headersSent) response.set('X-Request-Id', requestId);
+  const area = response.locals.area === 'auth' || response.locals.area === 'listings' ? response.locals.area : 'app';
+  const reason = isQueryTimeout(error) ? 'database_timeout' :
+    error instanceof Error && ['MongoNetworkError', 'MongoServerSelectionError'].includes(error.name) ? 'database_connection' : 'unexpected';
+  console.error(JSON.stringify({ event, requestId, area, method: request.method, status, reason }));
+}
+
+export const handleRequestError: ErrorRequestHandler = (error, request, response, _next) => {
+  logRequestFailure(request, response, 'request_failed', 500, error);
   if (response.headersSent) {
     // Close an already-started response without passing a raw error to Express logging.
     response.destroy();

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from './app.js';
-import { readConfig } from './config.js';
+import { readConfig, readListingLimits } from './config.js';
 
 test('configuration allows a local start and requires a URI in production', () => {
   assert.deepEqual(readConfig({}), {
@@ -31,6 +31,15 @@ test('configuration allows a local start and requires a URI in production', () =
     port: 3000, mongoUri: production.MONGODB_URI, secret: jwtSecret,
     origin: 'https://example.test', secure: true, renderProxy: true,
   });
+});
+
+test('listing limits default to finite values and reject invalid configuration', () => {
+  assert.deepEqual(readListingLimits({}), { writesPerHour: 20, activePerAccount: 10 });
+  assert.deepEqual(readListingLimits({ LISTING_WRITES_PER_HOUR: '8', LISTING_ACTIVE_LIMIT: '5' }), {
+    writesPerHour: 8, activePerAccount: 5,
+  });
+  assert.throws(() => readListingLimits({ LISTING_WRITES_PER_HOUR: '0' }), /LISTING_WRITES_PER_HOUR/);
+  assert.throws(() => readListingLimits({ LISTING_ACTIVE_LIMIT: '1001' }), /LISTING_ACTIVE_LIMIT/);
 });
 
 test('Express serves the UI and keeps API responses separate', async (context) => {

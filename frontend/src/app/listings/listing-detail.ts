@@ -47,7 +47,9 @@ import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
             }
             @if (own) {
               <div class="listing-controls">
-                <a class="button secondary" [routerLink]="['/mes-annonces', loaded.listing.id, 'modifier']">Modifier</a>
+                @if (loaded.listing.status === 'ACTIVE') {
+                  <a class="button secondary" [routerLink]="['/mes-annonces', loaded.listing.id, 'modifier']">Modifier</a>
+                }
                 @if (loaded.listing.status === 'ACTIVE') {
                   <button class="button secondary" type="button" (click)="confirm('close')">Marquer comme résolue</button>
                 }

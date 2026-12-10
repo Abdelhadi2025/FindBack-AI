@@ -1,9 +1,17 @@
 import mongoose, { Schema } from 'mongoose';
 
-const userSchema = new Schema({
+interface UserRecord {
+  email: string;
+  passwordHash: string;
+  sessionId?: string;
+  listingWriteTimes?: Date[];
+}
+
+const userSchema = new Schema<UserRecord>({
   email: { type: String, required: true, trim: true, lowercase: true },
   passwordHash: { type: String, required: true, select: false },
   sessionId: { type: String, select: false },
+  listingWriteTimes: { type: [Date], select: false, default: undefined },
 }, { timestamps: true, autoIndex: false, bufferCommands: false });
 
 userSchema.index({ email: 1 }, { unique: true });

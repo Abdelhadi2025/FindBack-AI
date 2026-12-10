@@ -1,11 +1,13 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import express, { type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
+import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { PublicUser, UserStore } from './user.js';
 import { handleRequestError, limitRequests as limit, logRequestFailure } from './security.js';
 
 const sessionSeconds = 15 * 60;
+const absoluteSessionSeconds = 8 * 60 * 60;
+const renewWithinSeconds = 5 * 60;
 const issuer = 'findback-ai';
 const audience = 'findback-web';
 const bcryptCost = 12;
@@ -15,6 +17,7 @@ export interface AuthOptions {
   secure: boolean;
   ready: () => boolean;
   users: UserStore;
+  now?: () => number;
 }
 
 function credentials(body: unknown, minLength: number) {
@@ -30,7 +33,7 @@ function credentials(body: unknown, minLength: number) {
   return { email, password };
 }
 
-function readSession(cookieHeader: string | undefined, cookieName: string, secret: string) {
+function readSession(cookieHeader: string | undefined, cookieName: string, secret: string, now: number) {
   const prefix = cookieName + '=';
   const cookies = cookieHeader?.split(';').map(cookie => cookie.trim())
     .filter(cookie => cookie.startsWith(prefix));
@@ -38,12 +41,17 @@ function readSession(cookieHeader: string | undefined, cookieName: string, secre
 
   try {
     const claims = jwt.verify(cookies[0].slice(prefix.length), secret, {
-      algorithms: ['HS256'], issuer, audience,
+      algorithms: ['HS256'], issuer, audience, clockTimestamp: now,
     });
     if (typeof claims !== 'string' && typeof claims.exp === 'number' &&
         typeof claims.sub === 'string' && /^[a-f0-9]{24}$/.test(claims.sub) &&
-        typeof claims.jti === 'string') {
-      return { userId: claims.sub, sessionId: claims.jti, expiresAt: claims.exp };
+        typeof claims.jti === 'string' && typeof claims.iat === 'number') {
+      // Cookies from the preceding deployment keep their original issued-at time.
+      const startedAt: unknown = claims.startedAt ?? claims.iat;
+      if (typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt > now) return;
+      const absoluteExpiry = startedAt + absoluteSessionSeconds;
+      if (absoluteExpiry <= now) return 'expired' as const;
+      return { userId: claims.sub, sessionId: claims.jti, expiresAt: Math.min(claims.exp, absoluteExpiry), startedAt };
     }
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) return 'expired' as const;
@@ -51,17 +59,26 @@ function readSession(cookieHeader: string | undefined, cookieName: string, secre
 }
 
 export function createAuth(options: AuthOptions) {
-  const { secret, secure, ready, users } = options;
+  const { secret, secure, ready, users, now = () => Math.floor(Date.now() / 1000) } = options;
   const cookieName = secure ? '__Host-findback_session' : 'findback_session';
   const cookieOptions = { httpOnly: true, secure, sameSite: 'lax', path: '/' } as const;
-  const createToken = (user: PublicUser, sessionId: string) => jwt.sign({}, secret, {
-    algorithm: 'HS256', issuer, audience, subject: user.id, jwtid: sessionId,
-    expiresIn: sessionSeconds,
-  });
+  function sessionHeaders(response: Response, startedAt: number, expiresAt: number, current: number) {
+    response.set('X-Session-Ttl', String(expiresAt - current));
+    response.set('X-Session-Renewable', String(expiresAt < startedAt + absoluteSessionSeconds));
+  }
+  function issueSession(response: Response, user: PublicUser, sessionId: string, startedAt: number, current: number) {
+    const expiresAt = Math.min(current + sessionSeconds, startedAt + absoluteSessionSeconds);
+    const token = jwt.sign({ iat: current, exp: expiresAt, startedAt }, secret, {
+      algorithm: 'HS256', issuer, audience, subject: user.id, jwtid: sessionId,
+    });
+    sessionHeaders(response, startedAt, expiresAt, current);
+    response.cookie(cookieName, token, { ...cookieOptions, maxAge: (expiresAt - current) * 1000 });
+  }
   const router = express.Router();
   const dummyHash = bcrypt.hash(randomUUID(), bcryptCost);
 
   router.use((_request, response, next) => {
+    response.locals.area = 'auth';
     response.set('Cache-Control', 'no-store');
     next();
   });
@@ -84,7 +101,7 @@ export function createAuth(options: AuthOptions) {
     }
     next();
   };
-  const sessionFrom = (request: Request) => readSession(request.get('Cookie'), cookieName, secret);
+  const sessionFrom = (request: Request) => readSession(request.get('Cookie'), cookieName, secret, now());
   const identifySession: RequestHandler = (request, response, next) => {
     const session = sessionFrom(request);
     if (!session || session === 'expired') {
@@ -97,19 +114,19 @@ export function createAuth(options: AuthOptions) {
     next();
   };
   const findSessionUser: RequestHandler = async (_request, response, next) => {
-    const { userId, sessionId, expiresAt } = response.locals.session;
+    const { userId, sessionId, expiresAt, startedAt } = response.locals.session;
     const user = await users.findSession(userId, sessionId);
     if (!user) {
       response.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    const remaining = expiresAt - Math.floor(Date.now() / 1000);
-    if (remaining <= 0) {
+    const current = now();
+    if (expiresAt <= current) {
       response.status(401).json({ error: 'Session expired.', code: 'SESSION_EXPIRED' });
       return;
     }
     response.locals.user = user;
-    response.set('X-Session-Ttl', String(remaining));
+    sessionHeaders(response, startedAt, expiresAt, current);
     next();
   };
   const requireAuth = [identifySession, requireDatabase, findSessionUser];
@@ -126,10 +143,9 @@ export function createAuth(options: AuthOptions) {
     const passwordHash = await bcrypt.hash(input.password, bcryptCost);
     try {
       const user = await users.create(input.email, passwordHash, sessionId);
-      response.set('X-Session-Ttl', String(sessionSeconds));
-      response.cookie(cookieName, createToken(user, sessionId), {
-        ...cookieOptions, maxAge: sessionSeconds * 1000,
-      }).status(201).json({ user });
+      const current = now();
+      issueSession(response, user, sessionId, current, current);
+      response.status(201).json({ user });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
         response.status(409).json({ error: 'Email is already registered.' });
@@ -148,13 +164,14 @@ export function createAuth(options: AuthOptions) {
     response.locals.credentials = input;
     next();
   };
-  router.post('/login', loginNetwork, requireDatabase, json, validateLogin, loginAccount, async (_request, response) => {
+  router.post('/login', loginNetwork, requireDatabase, json, validateLogin, loginAccount, async (request, response) => {
     const input = response.locals.credentials;
     const user = await users.findCredentials(input.email);
     const fallbackHash = await dummyHash;
     const hash = user?.passwordHash ?? fallbackHash;
     const matches = await bcrypt.compare(input.password, hash);
-    if (!user || !matches) {
+    const expected = request.get('X-Expected-Account');
+    if (!user || !matches || (expected !== undefined && expected !== user.id)) {
       response.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
@@ -164,10 +181,9 @@ export function createAuth(options: AuthOptions) {
       return;
     }
     const publicUser = { id: user.id, email: user.email };
-    response.set('X-Session-Ttl', String(sessionSeconds));
-    response.cookie(cookieName, createToken(publicUser, sessionId), {
-      ...cookieOptions, maxAge: sessionSeconds * 1000,
-    }).json({ user: publicUser });
+    const current = now();
+    issueSession(response, publicUser, sessionId, current, current);
+    response.json({ user: publicUser });
   });
 
   router.post('/logout', async (request, response) => {
@@ -177,8 +193,8 @@ export function createAuth(options: AuthOptions) {
       try {
         if (!ready()) throw new Error('Database unavailable');
         await users.endSession(session.userId, session.sessionId);
-      } catch {
-        logRequestFailure(response, 'session_revocation_unconfirmed');
+      } catch (error) {
+        logRequestFailure(request, response, 'session_revocation_unconfirmed', 503, error);
         response.status(503).json({
           error: 'The browser cookie was cleared. Server-side revocation could not be confirmed.',
           code: 'SESSION_REVOCATION_UNCONFIRMED',
@@ -197,6 +213,24 @@ export function createAuth(options: AuthOptions) {
     requireDatabase, findSessionUser, (_request, response) => {
     response.json({ user: response.locals.user });
   });
+  router.post('/renew', limit({ identifier: 'renewal-network', windowMs: 60_000, limit: 300 }),
+    identifySession,
+    limit({
+      identifier: 'renewal-account', windowMs: 60_000, limit: 12,
+      keyGenerator: (_request, response) => response.locals.session.userId,
+    }),
+    requireDatabase, findSessionUser, (_request, response) => {
+      const { sessionId, startedAt, expiresAt } = response.locals.session;
+      const current = now();
+      if (expiresAt <= current) {
+        response.status(401).json({ error: 'Session expired.', code: 'SESSION_EXPIRED' });
+        return;
+      }
+      if (expiresAt - current <= renewWithinSeconds && expiresAt < startedAt + absoluteSessionSeconds) {
+        issueSession(response, response.locals.user, sessionId, startedAt, current);
+      }
+      response.json({ user: response.locals.user });
+    });
 
   const handleError: ErrorRequestHandler = (error, request, response, next) => {
     switch (error?.type) {

@@ -5,6 +5,7 @@ import { FormBuilder, ReactiveFormsModule, Validators, type ValidatorFn } from '
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize, map } from 'rxjs';
 import { AuthService, authErrorMessage } from './auth.service';
+import { loginReturnUrl } from './auth.guard';
 import { Icon } from './ui';
 
 const passwordByteLimit: ValidatorFn = control =>
@@ -115,7 +116,11 @@ export class AuthForm {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.loading.set(false)),
     ).subscribe({
-      next: () => { void this.router.navigateByUrl('/tableau-de-bord'); },
+      next: () => {
+        this.password.reset();
+        const returnTo = loginReturnUrl(this.route.snapshot.queryParamMap.get('returnTo'));
+        void this.router.navigateByUrl(returnTo ?? '/tableau-de-bord', { replaceUrl: true });
+      },
       error: (error: HttpErrorResponse) => this.error.set(authErrorMessage(error)),
     });
   }
