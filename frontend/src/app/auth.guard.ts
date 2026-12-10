@@ -5,8 +5,11 @@ import { AuthService } from './auth.service';
 
 export const requireSession: CanActivateFn = () => {
   const router = inject(Router);
-  return inject(AuthService).checkSession().pipe(
-    map(user => user ? true : router.createUrlTree(['/connexion'])),
+  const auth = inject(AuthService);
+  return auth.checkSession().pipe(
+    map(user => user ? true : router.createUrlTree(['/connexion'], {
+      queryParams: auth.sessionEnded() ? { session: 'expiree' } : {},
+    })),
     catchError(() => of(router.createUrlTree(['/connexion'], { queryParams: { session: 'indisponible' } }))),
   );
 };

@@ -13,6 +13,8 @@ const password = 'Synthetic test passphrase';
 
 async function fixture(context: TestContext) {
   const rows = new Map<string, PublicUser & { passwordHash: string; sessionId?: string }>();
+  const sensitiveFailure = 'synthetic diagnostics that must never appear in output';
+  let failSessionLookup = false;
   const users: UserStore = {
     async create(email, passwordHash, sessionId) {
       if (rows.has(email)) throw Object.assign(new Error(), { code: 11000 });
@@ -30,6 +32,7 @@ async function fixture(context: TestContext) {
       return true;
     },
     async findSession(id, sessionId) {
+      if (failSessionLookup) throw new Error(sensitiveFailure);
       const row = [...rows.values()].find(user => user.id === id && user.sessionId === sessionId);
       return row ? { id: row.id, email: row.email } : null;
     },
@@ -39,7 +42,7 @@ async function fixture(context: TestContext) {
     },
   };
   let ready = true;
-  const server = createApp('.', () => ready, { secret, origin, secure: true, ready: () => ready, users })
+  const server = createApp('.', () => ready, { origin, secure: true, auth: { secret, ready: () => ready, users } })
     .listen(0, '127.0.0.1');
   await once(server, 'listening');
   context.after(() => new Promise<void>(resolve => server.close(() => resolve())));
@@ -51,7 +54,11 @@ async function fixture(context: TestContext) {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { send, post, rows, setUnavailable: () => { ready = false; } };
+  return {
+    send, post, rows, sensitiveFailure,
+    setAvailable: (available: boolean) => { ready = available; },
+    breakSessionLookup: () => { failSessionLookup = true; },
+  };
 }
 
 function sessionCookie(response: Response) {
@@ -71,6 +78,7 @@ test('registers, authenticates, rotates and revokes sessions without exposing cr
   assert.deepEqual(await registered.json(), { user });
   const registrationCookie = sessionCookie(registered);
   assert.equal(registered.headers.get('cache-control'), 'no-store');
+  assert.equal(registered.headers.get('x-session-ttl'), '900');
   const stored = rows.get(email);
   assert(stored && stored.passwordHash !== password && await bcrypt.compare(password, stored.passwordHash));
 
@@ -81,6 +89,7 @@ test('registers, authenticates, rotates and revokes sessions without exposing cr
   assert.equal((await send('me', { headers: { Cookie: registrationCookie } })).status, 401);
   const me = await send('me', { headers: { Cookie: cookie } });
   assert.equal(me.status, 200);
+  assert(Number(me.headers.get('x-session-ttl')) > 0 && Number(me.headers.get('x-session-ttl')) <= 900);
   assert.deepEqual(await me.json(), { user });
 
   const logout = await post('logout', undefined, { Cookie: cookie });
@@ -107,7 +116,7 @@ test('validates input and uses the unique-email conflict path under concurrent r
 });
 
 test('rejects invalid credentials, invalid sessions, cross-origin writes and malformed JSON', async context => {
-  const { send, post, setUnavailable } = await fixture(context);
+  const { send, post, setAvailable } = await fixture(context);
   const registered = await post('register', { email, password });
   assert.equal(registered.status, 201);
   const active = jwt.decode(sessionCookie(registered).split('=')[1]);
@@ -123,9 +132,11 @@ test('rejects invalid credentials, invalid sessions, cross-origin writes and mal
     subject: active.sub, jwtid: active.jti, issuer: 'findback-ai',
     audience: 'findback-web', expiresIn: -1,
   });
-  for (const token of ['invalid', expired]) {
-    assert.equal((await send('me', { headers: { Cookie: '__Host-findback_session=' + token } })).status, 401);
-  }
+  const cookie = (token: string) => ({ Cookie: '__Host-findback_session=' + token });
+  assert.equal((await send('me', { headers: cookie('invalid') })).status, 401);
+  const expiredSession = await send('me', { headers: cookie(expired) });
+  assert.equal(expiredSession.status, 401);
+  assert.equal((await expiredSession.json()).code, 'SESSION_EXPIRED');
   for (const route of ['login', 'register', 'logout']) {
     assert.equal((await post(route, { email, password }, { Origin: 'https://other.test' })).status, 403);
   }
@@ -135,16 +146,80 @@ test('rejects invalid credentials, invalid sessions, cross-origin writes and mal
   });
   assert.equal(malformed.status, 400);
   assert.deepEqual(await malformed.json(), { error: 'Invalid JSON body.' });
-  setUnavailable();
+  setAvailable(false);
   assert.equal((await post('login', { email, password })).status, 503);
 });
 
-test('rate limits repeated login requests', async context => {
+test('limits failures per normalized account without charging successful logins or blocking shared IP users', async context => {
   const { post } = await fixture(context);
-  for (let count = 0; count < 15; count++) {
-    assert.equal((await post('login', {})).status, 400);
+  assert.equal((await post('register', { email, password })).status, 201);
+  const other = 'other@example.test';
+  assert.equal((await post('register', { email: other, password })).status, 201);
+  for (let count = 0; count < 9; count++) {
+    assert.equal((await post('login', { email, password })).status, 200);
   }
-  const response = await post('login', {});
+  for (let count = 0; count < 8; count++) {
+    assert.equal((await post('login', { email, password: 'wrong' })).status, 401);
+  }
+  const response = await post('login', { email: email.toUpperCase(), password: 'wrong' });
   assert.equal(response.status, 429);
   assert(response.headers.has('retry-after'));
+  assert.equal((await post('login', { email: other, password })).status, 200);
+});
+
+test('keeps network ceilings for malformed logins and unauthenticated session requests', async context => {
+  const { post, send } = await fixture(context);
+  for (let count = 0; count < 120; count++) {
+    assert.equal((await post('login', {})).status, 400);
+  }
+  assert.equal((await post('login', {})).status, 429);
+  for (let count = 0; count < 300; count++) {
+    assert.equal((await send('me')).status, 401);
+  }
+  assert.equal((await send('me')).status, 429);
+});
+
+test('caps session reads per account without locking out another account on the same network', async context => {
+  const { post, send } = await fixture(context);
+  const first = sessionCookie(await post('register', { email, password }));
+  const second = sessionCookie(await post('register', { email: 'other@example.test', password }));
+  for (let count = 0; count < 30; count++) {
+    assert.equal((await send('me', { headers: { Cookie: first } })).status, 200);
+  }
+  assert.equal((await send('me', { headers: { Cookie: first } })).status, 429);
+  assert.equal((await send('me', { headers: { Cookie: second } })).status, 200);
+});
+
+test('clears the cookie during an outage and logs a correlation ID without claiming revocation', async context => {
+  const logs = context.mock.method(console, 'error', () => {});
+  const { post, send, setAvailable } = await fixture(context);
+  const cookie = sessionCookie(await post('register', { email, password }));
+  setAvailable(false);
+  const response = await post('logout', undefined, { Cookie: cookie });
+  assert.equal(response.status, 503);
+  assert(sessionCookie(response).endsWith('='));
+  assert.equal((await response.json()).code, 'SESSION_REVOCATION_UNCONFIRMED');
+  assert.deepEqual(JSON.parse(logs.mock.calls[0].arguments[0]), {
+    event: 'session_revocation_unconfirmed', requestId: response.headers.get('x-request-id'),
+  });
+  setAvailable(true);
+  assert.equal((await send('me', { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await post('logout', undefined, { Cookie: cookie })).status, 204);
+  assert.equal((await send('me', { headers: { Cookie: cookie } })).status, 401);
+});
+
+test('returns a generic server error and logs only an allowlisted event and request ID', async context => {
+  const logs = context.mock.method(console, 'error', () => {});
+  const { post, send, breakSessionLookup, sensitiveFailure } = await fixture(context);
+  const cookie = sessionCookie(await post('register', { email, password }));
+  breakSessionLookup();
+  const response = await send('me', { headers: { Cookie: cookie } });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Request failed.' });
+  assert.equal(logs.mock.callCount(), 1);
+  const [entry] = logs.mock.calls[0].arguments;
+  assert(!entry.includes(sensitiveFailure));
+  assert.deepEqual(JSON.parse(entry), {
+    event: 'request_failed', requestId: response.headers.get('x-request-id'),
+  });
 });

@@ -1,5 +1,5 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient, HttpErrorResponse, type HttpResponse } from '@angular/common/http';
+import { DestroyRef, Injectable, NgZone, inject, signal } from '@angular/core';
 import { catchError, finalize, map, of, shareReplay, tap, throwError, type Observable } from 'rxjs';
 
 export interface Account {
@@ -17,19 +17,30 @@ export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly account = signal<Account | null>(null);
   readonly user = this.account.asReadonly();
+  private readonly ended = signal(false);
+  readonly sessionEnded = this.ended.asReadonly();
+  private readonly zone = inject(NgZone);
+  private expiryTimer?: ReturnType<typeof setTimeout>;
   private pendingCheck?: Observable<Account | null>;
   private sessionVersion = 0;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.expiryTimer));
+  }
 
   checkSession(): Observable<Account | null> {
     if (this.pendingCheck) return this.pendingCheck;
     const version = this.sessionVersion;
-    const check = this.http.get<{ user: Account }>('/api/auth/me').pipe(
-      map(result => result.user),
-      catchError((error: HttpErrorResponse) => {
-        return error.status === 401 ? of(null) : throwError(() => error);
+    const check = this.http.get<{ user: Account }>('/api/auth/me', { observe: 'response' }).pipe(
+      map(response => {
+        if (version === this.sessionVersion) this.applySession(response);
+        return this.account();
       }),
-      tap(user => {
-        if (version === this.sessionVersion) this.account.set(user);
+      catchError((error: HttpErrorResponse) => {
+        if (version !== this.sessionVersion) return of(this.account());
+        if (error.status !== 401) return throwError(() => error);
+        if (this.account() || error.error?.code === 'SESSION_EXPIRED') this.expireSession();
+        return of(null);
       }),
       finalize(() => {
         if (this.pendingCheck === check) this.pendingCheck = undefined;
@@ -40,19 +51,50 @@ export class AuthService {
   }
 
   authenticate(action: 'login' | 'register', credentials: Credentials) {
-    return this.http.post<{ user: Account }>(`/api/auth/${action}`, credentials).pipe(
-      tap(result => this.setSession(result.user)),
+    return this.http.post<{ user: Account }>(`/api/auth/${action}`, credentials, { observe: 'response' }).pipe(
+      tap(response => {
+        this.clearSession();
+        this.ended.set(false);
+        this.applySession(response);
+      }),
+      map(response => response.body!),
     );
   }
 
-  logout() {
-    return this.http.post<void>('/api/auth/logout', {}).pipe(tap(() => this.setSession(null)));
+  logout(): Observable<'revoked' | 'local-only'> {
+    return this.http.post<void>('/api/auth/logout', {}).pipe(
+      map(() => 'revoked' as const),
+      catchError((error: HttpErrorResponse) =>
+        error.status === 503 && error.error?.code === 'SESSION_REVOCATION_UNCONFIRMED'
+          ? of('local-only' as const)
+          : throwError(() => error)),
+      tap(() => {
+        this.clearSession();
+        this.ended.set(false);
+      }),
+    );
   }
 
-  private setSession(user: Account | null) {
+  private applySession(response: HttpResponse<{ user: Account }>) {
+    this.account.set(response.body?.user ?? null);
+    clearTimeout(this.expiryTimer);
+    const ttl = response.headers.get('X-Session-Ttl');
+    if (ttl === null || !/^\d{1,3}$/.test(ttl)) return;
+    this.expiryTimer = this.zone.runOutsideAngular(() => setTimeout(() => {
+      this.zone.run(() => this.expireSession());
+    }, Number(ttl) * 1000));
+  }
+
+  private expireSession() {
+    this.clearSession();
+    this.ended.set(true);
+  }
+
+  private clearSession() {
+    clearTimeout(this.expiryTimer);
     this.sessionVersion++;
     this.pendingCheck = undefined;
-    this.account.set(user);
+    this.account.set(null);
   }
 }
 

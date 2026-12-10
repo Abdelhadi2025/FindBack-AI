@@ -18,6 +18,15 @@ Deux trajectoires convergent vers un losange au centre du symbole FindBack. Il r
 | `--surface` | `#0E101C` | Cartes et panneaux fonctionnels |
 | `--success`, `--danger` | `#34D399`, `#FDA4AF` | Statuts et erreurs uniquement |
 
+### Types de signalement prévus pour Mission 3
+
+| Libellé | Jetons texte / fond | Contraste WCAG |
+|---|---|---|
+| Objet perdu (`LOST`) | `--lost-ink` `#C4B5FD` / `--lost-surface` `#241044` | 9,23:1 |
+| Objet trouvé (`FOUND`) | `--found-ink` `#6EE7B7` / `--found-surface` `#103328` | 9,03:1 |
+
+Afficher le libellé complet. Ces couleurs distinguent les types de signalement. Les états de succès et d’erreur conservent leurs propres jetons.
+
 Inter est servi localement en WOFF2 variable avec une police système de secours et la licence OFL fournie. L’échelle des espacements part de 4 px. Les rayons des contrôles, cartes et surfaces illustrées sont définis séparément. Les cartes ordinaires privilégient des fonds unis et des bordures translucides. Les dégradés radiaux et le grain SVG local sont réservés aux zones éditoriales et d’authentification.
 
 ## Conventions de composants

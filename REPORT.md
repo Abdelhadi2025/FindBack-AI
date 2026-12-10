@@ -79,3 +79,15 @@ L’interface comprend les pages d’inscription et de connexion, le tableau de 
 - Parcours HTTPS : atelier de démonstration interactif, inscription et refus du doublon (`409`), connexion et refus du mot de passe invalide (`401`), tableau de bord protégé, profil rechargé sur mobile et déconnexion (`204`). Les deux routes privées redirigent vers la connexion sans session.
 - Le cookie `__Host-` utilise `Secure`, `HttpOnly`, `SameSite=Lax` et `Path=/`, sans attribut `Domain`, pour une durée de 15 minutes. Une écriture sans origine ou depuis une origine tierce renvoie `403`. Un cookie remplacé ou révoqué renvoie `401` lorsqu’il est réutilisé.
 - `/api/health` a renvoyé HTTP 200 avec Atlas connecté avant et après le parcours. La suppression des seuls comptes synthétiques créés pour les vérifications locale et de production a été confirmée.
+
+### Corrections de la revue de sécurité de Mission 2
+
+**État** — Corrections vérifiées localement. L’acceptation de cette version reste soumise au contrôle HTTPS sur Render.
+
+- Express applique une CSP limitée à la même origine, sans scripts ni styles en ligne, interdit l’intégration en cadre, interdit la détection MIME et configure la politique de référent. HSTS s’applique en production. La présence de `RENDER=true` impose la configuration sécurisée même si `NODE_ENV` est mal renseigné.
+- Le contrôle d’origine intervient avant le routage pour toutes les écritures sous `/api`. Le proxy n’est approuvé que sur Render, dans la limite de trois sauts pour l’entrée publique. Les journaux d’erreurs de requête contiennent un identifiant de corrélation et un événement prédéfini. Les corps, en-têtes et détails bruts des erreurs sont exclus.
+- La connexion applique une limite réseau et un plafond d’échecs par compte normalisé. Les succès ne consomment pas ces quotas. La lecture de session est limitée par réseau et par compte authentifié. Angular annonce la fin de session et renvoie vers la connexion. Le lien d’évitement déplace le focus sans changer de route.
+- La déconnexion supprime le cookie même si la révocation serveur ne peut pas être confirmée. L’API renvoie alors un statut `503` distinct et l’interface indique que seule la fermeture dans le navigateur est confirmée.
+- Le [système de design](DESIGN_SYSTEM.md) et la [spécification](SPEC.md) utilisent l’identité Midnight Violet et documentent les couleurs accessibles des types de signalement. Aucun écran de signalement n’a été ajouté.
+
+Limites non bloquantes : les compteurs d’authentification sont propres à une instance et repartent à zéro au redémarrage. Un déploiement multi-instance nécessiterait un stockage partagé. Une panne de la base peut laisser un cookie déjà copié utilisable jusqu’à son expiration ou au remplacement de la session. Le nombre de sauts doit être revérifié si la topologie d’entrée Render change. Le détail des autres observations de la revue indépendante n’a pas été fourni.

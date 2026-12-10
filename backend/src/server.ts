@@ -4,7 +4,7 @@ import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { mongoUsers, User } from './user.js';
 
-const { port, mongoUri, auth } = readConfig(process.env);
+const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
 const angularDirectory = fileURLToPath(
   new URL('../../frontend/dist/findback-ai/browser/', import.meta.url),
 );
@@ -25,7 +25,7 @@ async function connectToDatabase(uri: string) {
   try {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 3_000 });
     console.info('MongoDB connected.');
-    if (auth) void prepareAuthIndexes();
+    if (secret) void prepareAuthIndexes();
   } catch {
     console.error('MongoDB connection failed. Retrying in 10 seconds.');
     setTimeout(() => void connectToDatabase(uri), retryIntervalMs);
@@ -39,12 +39,12 @@ if (mongoUri) {
 }
 
 const databaseReady = () => mongoose.connection.readyState === 1;
-const authOptions = auth && {
-  ...auth,
+const auth = secret ? {
+  secret,
   users: mongoUsers,
   ready: () => databaseReady() && authIndexesReady,
-};
-const app = createApp(angularDirectory, databaseReady, authOptions, process.env.RENDER === 'true');
+} : undefined;
+const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth });
 app.listen(port, '0.0.0.0', () => {
   console.info(`FindBack AI listening on port ${port}.`);
 });

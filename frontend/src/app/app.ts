@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, ElementRef, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from './auth.service';
@@ -8,7 +8,7 @@ import { Brand, Icon } from './ui';
   imports: [RouterLink, RouterLinkActive, RouterOutlet, Brand, Icon],
   selector: 'app-root',
   template: `
-    <a class="skip-link" href="#contenu">Aller au contenu</a>
+    <a class="skip-link" href="#contenu" (click)="skipToContent($event)">Aller au contenu</a>
     <header class="site-header">
       <div class="site-bar wrap">
         <fb-brand />
@@ -23,17 +23,23 @@ import { Brand, Icon } from './ui';
         </nav>
       </div>
     </header>
-    <main id="contenu" tabindex="-1">
+    <main #content id="contenu" tabindex="-1">
       <router-outlet />
     </main>
   `,
 })
 export class App {
   protected readonly auth = inject(AuthService);
+  private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
 
   constructor() {
     this.auth.checkSession().pipe(takeUntilDestroyed()).subscribe({
       error: () => { /* Protected routes report unavailable session checks. */ },
     });
+  }
+
+  protected skipToContent(event: MouseEvent) {
+    event.preventDefault();
+    this.content().nativeElement.focus();
   }
 }

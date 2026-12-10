@@ -1,9 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import bcrypt from 'bcryptjs';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import type { PublicUser, UserStore } from './user.js';
+import { handleRequestError, logRequestFailure } from './security.js';
 
 const sessionSeconds = 15 * 60;
 const issuer = 'findback-ai';
@@ -12,7 +14,6 @@ const bcryptCost = 12;
 
 export interface AuthOptions {
   secret: string;
-  origin: string;
   secure: boolean;
   ready: () => boolean;
   users: UserStore;
@@ -44,15 +45,32 @@ function readSession(cookieHeader: string | undefined, cookieName: string, secre
     if (typeof claims !== 'string' && typeof claims.exp === 'number' &&
         typeof claims.sub === 'string' && /^[a-f0-9]{24}$/.test(claims.sub) &&
         typeof claims.jti === 'string') {
-      return { userId: claims.sub, sessionId: claims.jti };
+      return { userId: claims.sub, sessionId: claims.jti, expiresAt: claims.exp };
     }
-  } catch {
-    // Invalid and expired cookies receive the same response as a missing cookie.
+  } catch (error) {
+    if (error instanceof jwt.TokenExpiredError) return 'expired' as const;
   }
 }
 
+function networkKey(request: Request) {
+  const ip = request.ip;
+  return ipKeyGenerator(ip && isIP(ip) ? ip : request.socket.remoteAddress ?? 'unknown');
+}
+
+function limit(options: Partial<Options>) {
+  return rateLimit({
+    keyGenerator: networkKey,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_request, response) => {
+      response.status(429).json({ error: 'Too many requests. Try again later.' });
+    },
+    ...options,
+  });
+}
+
 export function createAuth(options: AuthOptions) {
-  const { secret, origin, secure, ready, users } = options;
+  const { secret, secure, ready, users } = options;
   const cookieName = secure ? '__Host-findback_session' : 'findback_session';
   const cookieOptions = { httpOnly: true, secure, sameSite: 'lax', path: '/' } as const;
   const createToken = (user: PublicUser, sessionId: string) => jwt.sign({}, secret, {
@@ -62,22 +80,21 @@ export function createAuth(options: AuthOptions) {
   const router = express.Router();
   const dummyHash = bcrypt.hash(randomUUID(), bcryptCost);
 
-  router.use((request, response, next) => {
+  router.use((_request, response, next) => {
     response.set('Cache-Control', 'no-store');
-    if (request.method === 'POST' && request.get('Origin') !== origin) {
-      response.status(403).json({ error: 'Origin not allowed.' });
-      return;
-    }
     next();
   });
 
-  const limit = (max: number) => rateLimit({
-    windowMs: 15 * 60 * 1000, limit: max, standardHeaders: 'draft-8', legacyHeaders: false,
-    handler: (_request, response) => {
-      response.status(429).json({ error: 'Too many requests. Try again later.' });
-    },
+  const loginNetwork = limit({
+    identifier: 'login-network', windowMs: 60_000, limit: 120, skipSuccessfulRequests: true,
+    requestWasSuccessful: (_request, response) => response.statusCode < 400 || response.statusCode >= 429,
   });
-  router.use(limit(120));
+  const loginAccount = limit({
+    identifier: 'login-account', windowMs: 5 * 60_000, limit: 8, skipSuccessfulRequests: true,
+    requestWasSuccessful: (_request, response) => response.statusCode !== 401,
+    keyGenerator: (_request, response) =>
+      createHmac('sha256', secret).update('login:' + response.locals.credentials.email).digest('hex'),
+  });
 
   const requireDatabase: RequestHandler = (_request, response, next) => {
     if (!ready()) {
@@ -87,19 +104,38 @@ export function createAuth(options: AuthOptions) {
     next();
   };
   const sessionFrom = (request: Request) => readSession(request.get('Cookie'), cookieName, secret);
-  const requireAuth: RequestHandler = async (request, response, next) => {
+  const identifySession: RequestHandler = (request, response, next) => {
     const session = sessionFrom(request);
-    const user = session && await users.findSession(session.userId, session.sessionId);
+    if (!session || session === 'expired') {
+      response.status(401).json(session === 'expired'
+        ? { error: 'Session expired.', code: 'SESSION_EXPIRED' }
+        : { error: 'Authentication required.' });
+      return;
+    }
+    response.locals.session = session;
+    next();
+  };
+  const findSessionUser: RequestHandler = async (_request, response, next) => {
+    const { userId, sessionId, expiresAt } = response.locals.session;
+    const user = await users.findSession(userId, sessionId);
     if (!user) {
       response.status(401).json({ error: 'Authentication required.' });
       return;
     }
+    const remaining = expiresAt - Math.floor(Date.now() / 1000);
+    if (remaining <= 0) {
+      response.status(401).json({ error: 'Session expired.', code: 'SESSION_EXPIRED' });
+      return;
+    }
     response.locals.user = user;
+    response.set('X-Session-Ttl', String(remaining));
     next();
   };
+  const requireAuth = [identifySession, requireDatabase, findSessionUser];
   const json = express.json({ limit: '4kb' });
 
-  router.post('/register', limit(8), requireDatabase, json, async (request, response) => {
+  router.post('/register', limit({ identifier: 'registration-network', windowMs: 15 * 60_000, limit: 40 }),
+    requireDatabase, json, async (request, response) => {
     const input = credentials(request.body, 12);
     if (!input) {
       response.status(400).json({ error: 'Provide a valid email and a password of at least 12 characters and at most 72 UTF-8 bytes.' });
@@ -109,6 +145,7 @@ export function createAuth(options: AuthOptions) {
     const passwordHash = await bcrypt.hash(input.password, bcryptCost);
     try {
       const user = await users.create(input.email, passwordHash, sessionId);
+      response.set('X-Session-Ttl', String(sessionSeconds));
       response.cookie(cookieName, createToken(user, sessionId), {
         ...cookieOptions, maxAge: sessionSeconds * 1000,
       }).status(201).json({ user });
@@ -121,12 +158,17 @@ export function createAuth(options: AuthOptions) {
     }
   });
 
-  router.post('/login', limit(15), requireDatabase, json, async (request, response) => {
+  const validateLogin: RequestHandler = (request, response, next) => {
     const input = credentials(request.body, 1);
     if (!input) {
       response.status(400).json({ error: 'Provide a valid email and password.' });
       return;
     }
+    response.locals.credentials = input;
+    next();
+  };
+  router.post('/login', loginNetwork, requireDatabase, json, validateLogin, loginAccount, async (_request, response) => {
+    const input = response.locals.credentials;
     const user = await users.findCredentials(input.email);
     const fallbackHash = await dummyHash;
     const hash = user?.passwordHash ?? fallbackHash;
@@ -141,23 +183,41 @@ export function createAuth(options: AuthOptions) {
       return;
     }
     const publicUser = { id: user.id, email: user.email };
+    response.set('X-Session-Ttl', String(sessionSeconds));
     response.cookie(cookieName, createToken(publicUser, sessionId), {
       ...cookieOptions, maxAge: sessionSeconds * 1000,
     }).json({ user: publicUser });
   });
 
-  router.post('/logout', requireDatabase, async (request, response) => {
+  router.post('/logout', async (request, response) => {
     const session = sessionFrom(request);
-    if (session) {
-      await users.endSession(session.userId, session.sessionId);
+    response.clearCookie(cookieName, cookieOptions);
+    if (session && session !== 'expired') {
+      try {
+        if (!ready()) throw new Error('Database unavailable');
+        await users.endSession(session.userId, session.sessionId);
+      } catch {
+        logRequestFailure(response, 'session_revocation_unconfirmed');
+        response.status(503).json({
+          error: 'The browser cookie was cleared. Server-side revocation could not be confirmed.',
+          code: 'SESSION_REVOCATION_UNCONFIRMED',
+        });
+        return;
+      }
     }
-    response.clearCookie(cookieName, cookieOptions).status(204).end();
+    response.status(204).end();
   });
-  router.get('/me', requireDatabase, requireAuth, (_request, response) => {
+  router.get('/me', limit({ identifier: 'session-network', windowMs: 60_000, limit: 300 }),
+    identifySession,
+    limit({
+      identifier: 'session-account', windowMs: 60_000, limit: 30,
+      keyGenerator: (_request, response) => response.locals.session.userId,
+    }),
+    requireDatabase, findSessionUser, (_request, response) => {
     response.json({ user: response.locals.user });
   });
 
-  const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
+  const handleError: ErrorRequestHandler = (error, request, response, next) => {
     switch (error?.type) {
       case 'entity.parse.failed':
         response.status(400).json({ error: 'Invalid JSON body.' });
@@ -170,7 +230,7 @@ export function createAuth(options: AuthOptions) {
         response.status(415).json({ error: 'Unsupported request encoding.' });
         break;
       default:
-        response.status(500).json({ error: 'Authentication request failed.' });
+        handleRequestError(error, request, response, next);
     }
   };
   router.use(handleError);

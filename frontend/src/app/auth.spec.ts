@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { firstValueFrom } from 'rxjs';
+import { vi } from 'vitest';
 import { AuthService } from './auth.service';
 import { routes } from './app.routes';
 
@@ -97,5 +98,51 @@ describe('Authentification', () => {
     harness.detectChanges();
     expect(input.type).toBe('password');
     http.expectNone('/api/auth/login');
+  });
+
+  it('shows a clear message when the server reports an expired session', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/profil');
+    await nextTurn();
+    http.expectOne('/api/auth/me').flush({ code: 'SESSION_EXPIRED' }, {
+      status: 401, statusText: 'Unauthorized',
+    });
+    await navigation;
+    expect(TestBed.inject(Router).url).toBe('/connexion?session=expiree');
+    expect(harness.routeNativeElement?.querySelector('[role=status]')?.textContent).toContain('Votre session a expiré');
+  });
+
+  it('ends a known session at its server-provided deadline without polling', async () => {
+    vi.useFakeTimers();
+    try {
+      const auth = TestBed.inject(AuthService);
+      const session = firstValueFrom(auth.checkSession());
+      http.expectOne('/api/auth/me').flush({ user }, { headers: { 'X-Session-Ttl': '2' } });
+      await session;
+      vi.advanceTimersByTime(1999);
+      expect(auth.user()).toEqual(user);
+      vi.advanceTimersByTime(1);
+      expect(auth.user()).toBeNull();
+      expect(auth.sessionEnded()).toBe(true);
+      http.expectNone('/api/auth/me');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows that browser logout succeeded but server revocation is unconfirmed', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/profil');
+    await nextTurn();
+    http.expectOne('/api/auth/me').flush({ user });
+    await navigation;
+    harness.routeNativeElement?.querySelector('button')?.click();
+    http.expectOne('/api/auth/logout').flush({ code: 'SESSION_REVOCATION_UNCONFIRMED' }, {
+      status: 503, statusText: 'Service Unavailable',
+    });
+    await nextTurn();
+    expect(TestBed.inject(AuthService).user()).toBeNull();
+    expect(TestBed.inject(Router).url).toBe('/connexion?session=deconnexion-locale');
+    expect(harness.routeNativeElement?.querySelector('[role=status]')?.textContent).toContain('révocation sur le serveur');
   });
 });

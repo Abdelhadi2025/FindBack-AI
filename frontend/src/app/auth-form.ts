@@ -1,9 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators, type ValidatorFn } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { finalize } from 'rxjs';
+import { finalize, map } from 'rxjs';
 import { AuthService, authErrorMessage } from './auth.service';
 import { Icon } from './ui';
 
@@ -18,8 +18,8 @@ const passwordByteLimit: ValidatorFn = control =>
         <span class="icon-tile"><fb-icon [name]="register ? 'user' : 'lock'" /></span>
         <h1 id="auth-title">{{ register ? 'Créer un compte' : 'Connexion' }}</h1>
         <p class="muted auth-description">{{ register ? 'Commencez par créer votre espace personnel.' : 'Retrouvez votre espace personnel FindBack AI.' }}</p>
-        @if (sessionUnavailable) {
-          <p class="feedback" role="status">Impossible de vérifier la session. Vous pouvez réessayer de vous connecter.</p>
+        @if (sessionNotice(); as notice) {
+          <p class="feedback" role="status">{{ notice }}</p>
         }
         <form [formGroup]="form" (ngSubmit)="submit()" [attr.aria-busy]="loading()" novalidate>
           <div class="field">
@@ -83,7 +83,14 @@ export class AuthForm {
   private readonly auth = inject(AuthService);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly register = this.route.snapshot.data['register'] === true;
-  protected readonly sessionUnavailable = this.route.snapshot.queryParamMap.get('session') === 'indisponible';
+  protected readonly sessionNotice = toSignal(this.route.queryParamMap.pipe(map(params => {
+    switch (params.get('session')) {
+      case 'expiree': return 'Votre session a expiré ou a pris fin. Reconnectez-vous pour continuer.';
+      case 'indisponible': return 'Impossible de vérifier la session. Vous pouvez réessayer de vous connecter.';
+      case 'deconnexion-locale': return 'La session a été fermée dans ce navigateur. Sa révocation sur le serveur n’a pas pu être confirmée.';
+      default: return '';
+    }
+  })));
   protected readonly loading = signal(false);
   protected readonly passwordVisible = signal(false);
   protected readonly error = signal('');

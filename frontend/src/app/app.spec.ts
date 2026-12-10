@@ -1,5 +1,7 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { App } from './app';
 import { routes } from './app.routes';
@@ -37,6 +39,19 @@ describe('App', () => {
     expect(page.querySelector('.preview-result')?.textContent).toContain('Rapprochement écarté');
     expect(page.querySelector('.found strong')?.textContent).toBe('Boîtier noir');
   });
+
+  it('moves focus into the current route without navigating to the base URL', async () => {
+    const fixture = TestBed.createComponent(App);
+    TestBed.inject(HttpTestingController).expectOne('/api/auth/me')
+      .flush({}, { status: 401, statusText: 'Unauthorized' });
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/connexion?session=expiree');
+    fixture.detectChanges();
+    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('.skip-link');
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement?.id).toBe('contenu');
+    expect(router.url).toBe('/connexion?session=expiree');
+  });
 });
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';

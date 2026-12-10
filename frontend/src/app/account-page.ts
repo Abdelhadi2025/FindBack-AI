@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
@@ -71,6 +71,14 @@ export class AccountPage {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
+  constructor() {
+    effect(() => {
+      if (this.auth.sessionEnded() && !this.router.currentNavigation()) {
+        void this.router.navigate(['/connexion'], { queryParams: { session: 'expiree' }, replaceUrl: true });
+      }
+    });
+  }
+
   protected logout() {
     if (this.loading()) return;
     this.error.set('');
@@ -79,7 +87,12 @@ export class AccountPage {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.loading.set(false)),
     ).subscribe({
-      next: () => { void this.router.navigateByUrl('/connexion'); },
+      next: outcome => {
+        void this.router.navigate(['/connexion'], {
+          queryParams: outcome === 'local-only' ? { session: 'deconnexion-locale' } : {},
+          replaceUrl: true,
+        });
+      },
       error: (error: HttpErrorResponse) => this.error.set(authErrorMessage(error)),
     });
   }

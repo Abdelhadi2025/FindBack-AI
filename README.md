@@ -41,18 +41,20 @@ Après déploiement, ouvrir la page HTTPS, recharger `/etat-du-service` et véri
 - Définir `APP_ORIGIN` si l’origine diffère de `http://localhost:3000` en local ou de `RENDER_EXTERNAL_URL` sur Render. Fournir l’origine exacte, sans chemin ni barre oblique finale. La production exige HTTPS.
 - Le compte MongoDB doit pouvoir créer l’index unique sur `users.email`. L’authentification renvoie `503` tant que cet index ou la base est indisponible.
 
-Les requêtes POST exigent un en-tête `Origin` égal à l’origine configurée. L’inscription et la connexion acceptent un corps JSON avec `email` et `password`. L’inscription exige un mot de passe d’au moins 12 caractères et d’au plus 72 octets UTF-8.
+Toutes les écritures sous `/api`, notamment `POST`, `PUT`, `PATCH` et `DELETE`, exigent un en-tête `Origin` égal à l’origine configurée. L’inscription et la connexion acceptent un corps JSON avec `email` et `password`. L’inscription exige un mot de passe d’au moins 12 caractères et d’au plus 72 octets UTF-8.
 
 | Route | Succès | Erreurs courantes |
 |---|---|---|
 | `POST /api/auth/register` | `201`, objet `user` et cookie | `400` données invalides, `409` e-mail déjà inscrit |
 | `POST /api/auth/login` | `200`, objet `user` et cookie | `400` données invalides, `401` identifiants invalides |
-| `POST /api/auth/logout` | `204`, révocation de la session et suppression du cookie | `403` origine refusée |
+| `POST /api/auth/logout` | `204`, révocation de la session et suppression du cookie | `403` origine refusée, `503` cookie supprimé avec révocation non confirmée |
 | `GET /api/auth/me` | `200`, objet `user` | `401` session absente, invalide ou expirée |
 
-L’objet `user` contient uniquement `id` et `email`. Les erreurs utilisent `{ "error": "…" }`. Une origine POST refusée donne `403` et un dépassement de débit donne `429`.
+L’objet `user` contient uniquement `id` et `email`. Les erreurs utilisent `{ "error": "…" }`, avec un code additionnel pour une session expirée ou une révocation non confirmée. Une origine refusée donne `403` et un dépassement de débit donne `429`. Les réponses de session valides fournissent le temps restant, en secondes, dans `X-Session-Ttl`.
 
-Le cookie est `HttpOnly`, `SameSite=Lax` et `Secure` en production. La session expire après 15 minutes. Une nouvelle connexion remplace la session précédente du compte. Les limites de débit par IP restent en mémoire dans le processus Express, ce qui convient à l’instance unique de la démo.
+Le cookie est `HttpOnly`, `SameSite=Lax` et `Secure` en production. Render active la configuration sécurisée même si `NODE_ENV` est mal renseigné. La session expire après 15 minutes. Une nouvelle connexion remplace la session précédente du compte.
+
+La connexion est limitée à 8 échecs par compte sur 5 minutes, avec un plafond réseau de 120 échecs par minute. Les connexions réussies libèrent leur place dans les compteurs. La consultation de session est limitée à 30 requêtes par compte et 300 par réseau par minute. Les compteurs restent en mémoire dans le processus Express, ce qui convient à l’instance unique de la démo.
 
 ## Mission 2.2 — Espace personnel Angular
 
