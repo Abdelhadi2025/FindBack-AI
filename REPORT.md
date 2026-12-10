@@ -82,12 +82,18 @@ L’interface comprend les pages d’inscription et de connexion, le tableau de 
 
 ### Corrections de la revue de sécurité de Mission 2
 
-**État** — Corrections vérifiées localement. L’acceptation de cette version reste soumise au contrôle HTTPS sur Render.
+**État** — Mission 2 terminée. Les corrections du commit `627efc6` ont passé l’acceptation HTTPS sur [Render](https://findback-ai-tgu4.onrender.com) le 10 décembre 2026.
 
 - Express applique une CSP limitée à la même origine, sans scripts ni styles en ligne, interdit l’intégration en cadre, interdit la détection MIME et configure la politique de référent. HSTS s’applique en production. La présence de `RENDER=true` impose la configuration sécurisée même si `NODE_ENV` est mal renseigné.
 - Le contrôle d’origine intervient avant le routage pour toutes les écritures sous `/api`. Le proxy n’est approuvé que sur Render, dans la limite de trois sauts pour l’entrée publique. Les journaux d’erreurs de requête contiennent un identifiant de corrélation et un événement prédéfini. Les corps, en-têtes et détails bruts des erreurs sont exclus.
 - La connexion applique une limite réseau et un plafond d’échecs par compte normalisé. Les succès ne consomment pas ces quotas. La lecture de session est limitée par réseau et par compte authentifié. Angular annonce la fin de session et renvoie vers la connexion. Le lien d’évitement déplace le focus sans changer de route.
 - La déconnexion supprime le cookie même si la révocation serveur ne peut pas être confirmée. L’API renvoie alors un statut `503` distinct et l’interface indique que seule la fermeture dans le navigateur est confirmée.
 - Le [système de design](DESIGN_SYSTEM.md) et la [spécification](SPEC.md) utilisent l’identité Midnight Violet et documentent les couleurs accessibles des types de signalement. Aucun écran de signalement n’a été ajouté.
+
+**Résultats** — 14 tests Angular et 11 tests Express réussis, avec les deux compilations de production réussies. Chrome a validé localement le parcours réel sous CSP avec Atlas et le retour à la connexion avec un délai de session raccourci dans le test. La déconnexion pendant une panne de base a été vérifiée par un test de régression, sans provoquer de panne sur Render.
+
+En production, les fichiers JavaScript et CSS servis ont correspondu octet pour octet à la compilation locale. Chrome a validé le déplacement du focus sans navigation, l’inscription, le refus du doublon, la connexion, le tableau de bord, le profil mobile après rechargement et le refus d’un cookie révoqué. Les en-têtes CSP, protection contre les cadres, nosniff, politique de référent et HSTS ont été contrôlés. Les écritures sans origine ou d’une origine tierce ont reçu `403` pour les quatre méthodes testées.
+
+Le compartiment de débit Render correspond à l’adresse du client remontée par le point d’entrée public. Un préfixe transmis par l’appelant n’a pas changé ce compartiment. Le plafond de connexion a renvoyé `429` uniquement pour le compte synthétique utilisé pour ce contrôle. `/api/health` a renvoyé `200` avec Atlas connecté, et la suppression des comptes synthétiques locaux et de production a été confirmée.
 
 Limites non bloquantes : les compteurs d’authentification sont propres à une instance et repartent à zéro au redémarrage. Un déploiement multi-instance nécessiterait un stockage partagé. Une panne de la base peut laisser un cookie déjà copié utilisable jusqu’à son expiration ou au remplacement de la session. Le nombre de sauts doit être revérifié si la topologie d’entrée Render change. Le détail des autres observations de la revue indépendante n’a pas été fourni.
