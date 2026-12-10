@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { mongoUsers, User } from './user.js';
+import { Listing, mongoListings } from './listing.js';
 
 const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
 const angularDirectory = fileURLToPath(
@@ -10,6 +11,17 @@ const angularDirectory = fileURLToPath(
 );
 const retryIntervalMs = 10_000;
 let authIndexesReady = false;
+let listingIndexesReady = false;
+
+async function prepareListingIndexes() {
+  try {
+    await Listing.createIndexes();
+    listingIndexesReady = true;
+  } catch {
+    console.error('Listing indexes unavailable. Retrying in 10 seconds.');
+    setTimeout(() => void prepareListingIndexes(), retryIntervalMs);
+  }
+}
 
 async function prepareAuthIndexes() {
   try {
@@ -26,6 +38,7 @@ async function connectToDatabase(uri: string) {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 3_000 });
     console.info('MongoDB connected.');
     if (secret) void prepareAuthIndexes();
+    void prepareListingIndexes();
   } catch {
     console.error('MongoDB connection failed. Retrying in 10 seconds.');
     setTimeout(() => void connectToDatabase(uri), retryIntervalMs);
@@ -44,7 +57,8 @@ const auth = secret ? {
   users: mongoUsers,
   ready: () => databaseReady() && authIndexesReady,
 } : undefined;
-const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth });
+const listings = { store: mongoListings, ready: () => databaseReady() && listingIndexesReady };
+const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth, listings });
 app.listen(port, '0.0.0.0', () => {
   console.info(`FindBack AI listening on port ${port}.`);
 });

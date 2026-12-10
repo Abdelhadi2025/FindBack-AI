@@ -85,7 +85,7 @@ export class AuthService {
     }, Number(ttl) * 1000));
   }
 
-  private expireSession() {
+  expireSession() {
     this.clearSession();
     this.ended.set(true);
   }

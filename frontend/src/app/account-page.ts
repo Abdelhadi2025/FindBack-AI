@@ -1,10 +1,11 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { AuthService, authErrorMessage } from './auth.service';
 import { Icon } from './ui';
+import { redirectOnSessionEnd } from './auth.guard';
 
 @Component({
   imports: [RouterLink, Icon],
@@ -38,8 +39,9 @@ import { Icon } from './ui';
             <div class="workspace-grid">
               <section class="panel workspace-card">
                 <span class="icon-tile"><fb-icon name="case" /></span>
-                <h2>Aucun signalement</h2>
-                <p class="muted">Les annonces d’objets perdus et trouvés apparaîtront ici lorsque les signalements seront disponibles.</p>
+                <h2>Mes annonces</h2>
+                <p class="muted">Consultez et gérez vos signalements d’objets perdus ou trouvés.</p>
+                <a class="button secondary" routerLink="/mes-annonces">Gérer mes annonces <fb-icon name="arrow" /></a>
               </section>
               <section class="panel workspace-card">
                 <span class="icon-tile"><fb-icon name="user" /></span>
@@ -72,11 +74,7 @@ export class AccountPage {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
-    effect(() => {
-      if (this.auth.sessionEnded() && !this.router.currentNavigation()) {
-        void this.router.navigate(['/connexion'], { queryParams: { session: 'expiree' }, replaceUrl: true });
-      }
-    });
+    redirectOnSessionEnd();
   }
 
   protected logout() {

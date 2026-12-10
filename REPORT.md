@@ -97,3 +97,22 @@ En production, les fichiers JavaScript et CSS servis ont correspondu octet pour 
 Le compartiment de débit Render correspond à l’adresse du client remontée par le point d’entrée public. Un préfixe transmis par l’appelant n’a pas changé ce compartiment. Le plafond de connexion a renvoyé `429` uniquement pour le compte synthétique utilisé pour ce contrôle. `/api/health` a renvoyé `200` avec Atlas connecté, et la suppression des comptes synthétiques locaux et de production a été confirmée.
 
 Limites non bloquantes : les compteurs d’authentification sont propres à une instance et repartent à zéro au redémarrage. Un déploiement multi-instance nécessiterait un stockage partagé. Une panne de la base peut laisser un cookie déjà copié utilisable jusqu’à son expiration ou au remplacement de la session. Le nombre de sauts doit être revérifié si la topologie d’entrée Render change. Le détail des autres observations de la revue indépendante n’a pas été fourni.
+
+## Mission 3 — Annonces et catalogue
+
+**État** — Implémentation et validation locales terminées le 10 décembre 2026. La revue et le déploiement restent à faire.
+
+- Les sept zones SophiaTech approuvées sont documentées dans [SPEC.md](SPEC.md) et centralisées dans `backend/src/listing-options.ts`. MongoDB conserve l’identifiant stable de la zone. La configuration serveur contient les coordonnées de référence et le catalogue présente les libellés français.
+- Express assure la validation, l’index de recherche textuelle et la pagination. Les opérations de gestion filtrent sur l’identifiant de l’annonce et celui du propriétaire dans la même requête. Le catalogue et le détail publics excluent les annonces clôturées, le propriétaire et les détails privés.
+- Angular intègre le catalogue à l’accueil et fournit la publication, la modification, les détails et l’espace « Mes annonces ». L’interface Midnight Violet comprend des états de chargement, de résultats vides et d’erreur, des confirmations de clôture et de suppression, et des notifications après enregistrement.
+- Vérification automatisée : 14 tests Express et 17 tests Angular réussis. Les deux compilations de production ont réussi. Les premiers essais ont signalé des types Mongoose et RxJS incompatibles et la présence du dialogue de confirmation dans le DOM public. Ces points ont été corrigés avant la relance.
+- Atlas a validé les index, les deux types d’annonce, la recherche publique, la pagination, la confidentialité et les refus de lecture privée, de modification, de clôture et de suppression par un autre compte. Chrome a validé le parcours complet à 1440 et 375 px. La revue visuelle a corrigé la largeur du visuel de remplacement et le placement de l’accès à l’état du service sur mobile. Les comptes et annonces synthétiques ont été supprimés après chaque vérification.
+
+### Corrections de la revue indépendante
+
+- Les dates d’événement s’affichent comme des dates civiles. La pagination déplace le focus vers une région de résultats qui reste présente pendant le chargement.
+- `/api/health` vérifie la connexion MongoDB et la préparation des index des annonces, en conservant les champs `status` et `database`. Le catalogue et les détails publics partagent un quota de 300 consultations par minute par réseau client. Les requêtes de lecture et de comptage MongoDB ont un délai serveur de deux secondes.
+- 18 tests Express et 19 tests Angular réussis. La suite Angular a été exécutée dans les fuseaux `Europe/Paris`, `America/Los_Angeles` et `Pacific/Auckland`. Les deux compilations de production ont réussi. L’intégration Express utilise les vrais cookies de session et une instance MongoDB locale jetable. Elle vérifie les projections, la recherche publique, les délais de requête et l’autorisation côté serveur avec deux comptes.
+- L’API reliée à Atlas a validé les deux types d’annonce, la recherche, la pagination, la modification, la clôture, la suppression et les refus intercomptes. Chrome a validé le parcours à 1440 et 375 px ainsi que l’affichage du jour civil à Paris. Les enregistrements synthétiques ont été supprimés et leur absence a été vérifiée.
+
+Les contrats sont documentés dans le [README](README.md). La validation finale est conditionnée aux vérifications sur Render. Le quota est conservé en mémoire par instance. Le test d’intégration nécessite un binaire MongoDB compatible et la vérification Atlas complète cette couverture avec le service distant réel.

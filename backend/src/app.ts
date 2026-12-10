@@ -2,18 +2,21 @@ import express from 'express';
 import { extname, join } from 'node:path';
 import { createAuth, type AuthOptions } from './auth.js';
 import { apiOrigin, handleRequestError, securityHeaders } from './security.js';
+import { createListingRoutes } from './listing-routes.js';
+import type { ListingStore } from './listing.js';
 
 interface AppOptions {
   origin: string;
   secure: boolean;
   renderProxy?: boolean;
   auth?: Omit<AuthOptions, 'secure'>;
+  listings?: { store: ListingStore; ready: () => boolean };
 }
 
 export function createApp(
   angularDirectory: string,
   databaseReady: () => boolean,
-  { origin, secure, renderProxy, auth }: AppOptions = { origin: 'http://localhost:3000', secure: false },
+  { origin, secure, renderProxy, auth, listings }: AppOptions = { origin: 'http://localhost:3000', secure: false },
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -24,14 +27,22 @@ export function createApp(
   app.use('/api', apiOrigin(origin));
 
   app.get('/api/health', (_request, response) => {
-    const ready = databaseReady();
+    const connected = databaseReady();
+    const ready = connected && (!listings || listings.ready());
     response.set('Cache-Control', 'no-store').status(ready ? 200 : 503).json({
       status: ready ? 'ok' : 'unavailable',
-      database: ready ? 'connected' : 'unavailable',
+      database: connected ? 'connected' : 'unavailable',
     });
   });
 
-  if (auth) app.use('/api/auth', createAuth({ ...auth, secure }).router);
+  const authentication = auth && createAuth({ ...auth, secure });
+  if (authentication) app.use('/api/auth', authentication.router);
+  if (listings) {
+    const requireAuth = authentication?.requireAuth ?? [(_request, response) => {
+      response.status(401).json({ error: 'Authentication required.' });
+    }] satisfies import('express').RequestHandler[];
+    app.use('/api/listings', createListingRoutes(listings.store, listings.ready, requireAuth));
+  }
 
   app.use('/api', (_request, response) => {
     response.status(404).json({ error: 'Endpoint not found.' });

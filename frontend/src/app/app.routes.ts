@@ -4,6 +4,9 @@ import { AuthForm } from './auth-form';
 import { requireSession } from './auth.guard';
 import { Landing } from './landing';
 import { ServiceStatus } from './service-status';
+import { ListingCatalogue } from './listings/listing-catalogue';
+import { ListingDetail } from './listings/listing-detail';
+import { ListingForm } from './listings/listing-form';
 
 export const routes: Routes = [
   { path: '', component: Landing, title: 'FindBack AI' },
@@ -12,5 +15,11 @@ export const routes: Routes = [
   { path: 'connexion', component: AuthForm, title: 'Connexion | FindBack AI' },
   { path: 'profil', component: AccountPage, canActivate: [requireSession], data: { profile: true }, title: 'Mon profil | FindBack AI' },
   { path: 'tableau-de-bord', component: AccountPage, canActivate: [requireSession], title: 'Tableau de bord | FindBack AI' },
+  { path: 'annonces', component: ListingCatalogue, title: 'Annonces | FindBack AI' },
+  { path: 'annonces/:id', component: ListingDetail, title: 'Annonce | FindBack AI' },
+  { path: 'publier', component: ListingForm, canActivate: [requireSession], title: 'Publier | FindBack AI' },
+  { path: 'mes-annonces', component: ListingCatalogue, canActivate: [requireSession], data: { own: true }, title: 'Mes annonces | FindBack AI' },
+  { path: 'mes-annonces/:id/modifier', component: ListingForm, canActivate: [requireSession], title: 'Modifier l’annonce | FindBack AI' },
+  { path: 'mes-annonces/:id', component: ListingDetail, canActivate: [requireSession], data: { own: true }, title: 'Mon annonce | FindBack AI' },
   { path: '**', redirectTo: '' },
 ];

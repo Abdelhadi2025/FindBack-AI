@@ -1,5 +1,22 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import type { ErrorRequestHandler, RequestHandler, Response } from 'express';
+import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
+
+export function limitRequests(options: Partial<Options>) {
+  return rateLimit({
+    keyGenerator: request => {
+      const ip = request.ip;
+      return ipKeyGenerator(ip && isIP(ip) ? ip : request.socket.remoteAddress ?? 'unknown');
+    },
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_request, response) => {
+      response.status(429).json({ error: 'Too many requests. Try again later.' });
+    },
+    ...options,
+  });
+}
 
 const policy = [
   "default-src 'self'",

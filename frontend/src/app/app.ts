@@ -13,12 +13,15 @@ import { Brand, Icon } from './ui';
       <div class="site-bar wrap">
         <fb-brand />
         <nav class="site-nav" aria-label="Navigation principale">
-          <a class="health-link" routerLink="/etat-du-service" routerLinkActive="current" ariaCurrentWhenActive="page"><fb-icon name="activity" /> État du service</a>
+          <a class="health-link" routerLink="/etat-du-service" routerLinkActive="current"
+            ariaCurrentWhenActive="page" aria-label="État du service"><fb-icon name="activity" /><span>État du service</span></a>
+          <a class="nav-link" routerLink="/annonces" routerLinkActive="current" ariaCurrentWhenActive="page">Annonces</a>
+          <a class="button primary" routerLink="/publier">Publier</a>
           @if (auth.user()) {
             <a class="button secondary" routerLink="/tableau-de-bord" routerLinkActive="current" ariaCurrentWhenActive="page"><fb-icon name="grid" /> Mon espace</a>
           } @else {
             <a class="nav-link" routerLink="/connexion" routerLinkActive="current" ariaCurrentWhenActive="page">Connexion</a>
-            <a class="button primary" routerLink="/inscription">Créer un compte</a>
+            <a class="button secondary" routerLink="/inscription">Créer un compte</a>
           }
         </nav>
       </div>

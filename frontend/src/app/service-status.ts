@@ -41,11 +41,13 @@ export class ServiceStatus implements OnInit {
         this.loading.set(false);
       },
       error: (error: HttpErrorResponse) => {
-        this.message.set(
-          error.status === 503
-            ? 'Le serveur répond, mais la base de données est indisponible.'
-            : 'Impossible de vérifier l’état du service.',
-        );
+        if (error.status === 503) {
+          this.message.set(error.error?.database === 'connected'
+            ? 'La base de données est connectée, mais le catalogue est temporairement indisponible.'
+            : 'Le serveur répond, mais la base de données est indisponible.');
+        } else {
+          this.message.set('Impossible de vérifier l’état du service.');
+        }
         this.loading.set(false);
       },
     });

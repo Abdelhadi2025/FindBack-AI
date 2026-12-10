@@ -56,6 +56,20 @@ Required: title, description, category, type (LOST/FOUND), approximate location 
 
 Use a small controlled list of locations with known approximate coordinates for the campus/nearby pilot. Do not require GPS or display a precise home address. Do not publish serial numbers, identity documents, wallet contents or other ownership secrets. Photos should not expose personal information.
 
+#### SophiaTech pilot zones
+
+| Stable ID | French label | Latitude | Longitude |
+|---|---|---:|---:|
+| `LUCIOLES` | Site des Lucioles | 43.61714 | 7.06451 |
+| `TEMPLIERS` | Campus des Templiers — zone centrale | 43.61517 | 7.07151 |
+| `LEARNING_CENTRE` | Learning Centre — Bibliothèque | 43.61477 | 7.07171 |
+| `POLYTECH_A` | Polytech — Bâtiment A | 43.61594 | 7.07233 |
+| `POLYTECH_C` | Polytech — Bâtiment C | 43.61579 | 7.07189 |
+| `EURECOM` | EURECOM | 43.614376 | 7.070450 |
+| `PARKING_P4` | Parking P4 Bas | 43.61490 | 7.07065 |
+
+These are project-approved approximate reference points for the pilot, supplied from OpenStreetMap/Mapcarta and the official EURECOM website. They do not indicate where any individual object was lost or found, and the pilot carries no official university approval. Express stores the stable zone ID on each listing and resolves it against the centralized server configuration for future geographic matching. Clients submit the ID and receive the French labels. GPS and client-supplied coordinates are excluded.
+
 ### 5.2 Lifecycle and contact
 
 Reports: ACTIVE → CLOSED; authors may delete their own reports. CLOSED and deleted reports are excluded from matching.
@@ -271,9 +285,18 @@ Chaque mission est soumise à l’approbation du porteur du projet avant de comm
 - **Livrables et acceptation.** Une paire avec photos comparables affiche un score visuel, les poids 30/25/35/10 et une complétude de 100 %. Sans visuel exploitable, le moteur renormalise les poids et explique l’absence de ce critère.
 - **Tests requis.** Attributs égaux, différents et inconnus, validation de la réponse IA, remplacement et retrait de photo, isolation des deux caches, panne visuelle et relance ciblée. Vérifier une extraction réelle sur une photo synthétique.
 
+### M6.1 — Vérification d’e-mail et récupération de compte · À estimer
+
+- **Vérification de la propriété de l’adresse.** Envoyer un lien de vérification à l’adresse inscrite. Marquer l’adresse comme vérifiée uniquement quand le titulaire utilise le lien avec succès. Une adresse au format valide ne constitue pas une preuve de contrôle de la boîte de réception.
+- **Liens et renvoi.** Utiliser des liens HTTPS à jeton aléatoire, à durée limitée et à usage unique. Stocker uniquement l’empreinte du jeton côté serveur, le lier au compte, à l’adresse et à l’action prévue, puis le consommer de façon atomique. Permettre le renvoi de l’e-mail de vérification et invalider le lien précédent lorsqu’un nouveau lien est émis.
+- **Autorisations et comptes existants.** Exiger côté serveur un compte vérifié pour publier une annonce et utiliser les fonctions de contact. Traiter les comptes existants sans preuve de vérification comme non vérifiés. Leur permettre de se connecter et de demander un lien de vérification.
+- **Récupération du mot de passe.** Prévoir une réinitialisation par lien HTTPS à jeton distinct, sécurisé, expirant et à usage unique. Une réinitialisation réussie révoque les sessions existantes. Les réponses aux demandes de récupération ne révèlent pas si l’adresse correspond à un compte.
+- **Limitation et prévention des abus.** Limiter les envois, renvois et tentatives par compte ou adresse et par source réseau. Appliquer un délai entre les renvois et protéger les jetons contre le rejeu, la divulgation dans les journaux et l’utilisation pour une autre action.
+- **Tests requis.** Vérifier les liens valides, expirés, déjà utilisés et remplacés, les droits de publication et de contact avant et après vérification, les comptes existants, la réinitialisation, la révocation des sessions et les limites anti-abus.
+
 ### M7 — Demandes privées et consentement · 3 h
 
-- **Objectif et prérequis.** Relier deux utilisateurs en protégeant les coordonnées. M3 et M6 validées.
+- **Objectif et prérequis.** Relier deux utilisateurs en protégeant les coordonnées. M3, M6 et M6.1 validées.
 - **Tâches.** Ajouter l’envoi, les listes reçues et envoyées, l’acceptation, le refus et l’annulation. Contrôler les participants, les doublons en attente, l’état des annonces et le consentement facultatif de chaque partie.
 - **Livrables et acceptation.** Deux utilisateurs réalisent le parcours de contact. L’acceptation fonctionne sans partage de coordonnées. Une demande en attente devient `CANCELLED` si une annonce liée est fermée ou supprimée.
 - **Tests requis.** Accès par un tiers, auto-demande, doublon, décision réservée au destinataire, refus, consentement unilatéral et concurrence entre clôture et acceptation.
@@ -285,4 +308,4 @@ Chaque mission est soumise à l’approbation du porteur du projet avant de comm
 - **Livrables et acceptation.** URL de démo, `README.md` et `REPORT.md`. La démo montre une paire classée avec photo et score visuel, puis un contact soumis au consentement. Les annonces et photos restent disponibles après redéploiement.
 - **Tests requis.** Suite automatisée complète, vérification HTTPS de bout en bout avec les services réels sur données synthétiques, reprise après panne simulée, persistance après redéploiement et contrôle clavier des écrans principaux.
 
-**Budget.** 2 + 2 + 3 + 2 + 3 + 2 + 3 + 3 = 20 h. La cible suppose des services prêts et des écrans simples. En cas d’écart, réduire le travail de finition visuelle et réestimer les missions restantes avec le porteur du projet. L’analyse multimodale, les protections d’accès, les tests du parcours et le déploiement font partie du MVP.
+**Budget.** La cible initiale de 20 h couvre les missions déjà estimées. M6.1 reste à estimer avec le porteur du projet. La cible suppose des services prêts et des écrans simples. L’analyse multimodale, les protections d’accès, les tests du parcours et le déploiement font partie du MVP.

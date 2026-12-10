@@ -34,4 +34,15 @@ describe('ServiceStatus', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[role=status]').textContent).toContain('indisponible');
   });
+
+  it('distinguishes a connected database from a catalogue that is still starting', () => {
+    const fixture = TestBed.createComponent(ServiceStatus);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController).expectOne('/api/health').flush(
+      { status: 'unavailable', database: 'connected' },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role=status]').textContent).toContain('catalogue est temporairement indisponible');
+  });
 });

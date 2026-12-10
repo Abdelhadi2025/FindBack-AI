@@ -1,0 +1,168 @@
+import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { finalize, forkJoin, map, of } from 'rxjs';
+import { redirectOnSessionEnd } from '../auth.guard';
+import { ListingApi, listingError, type ListingType } from './listing-api';
+import { ListingLoading } from './listing-ui';
+
+@Component({
+  imports: [ReactiveFormsModule, RouterLink, ListingLoading],
+  template: `
+    <section class="listing-page listing-editor wrap" aria-labelledby="listing-form-title">
+      <a class="listing-back" routerLink="/mes-annonces">Mes annonces</a>
+      <header class="listing-page-head"><div>
+        <h1 id="listing-form-title">{{ id() ? 'Modifier l’annonce' : 'Publier une annonce' }}</h1>
+        <p class="muted">Décrivez l’objet et indiquez la zone approximative où il a été perdu ou trouvé.</p>
+      </div></header>
+      @if (data.isLoading()) {
+        <fb-listing-loading />
+      } @else if (data.error()) {
+        <div class="panel listing-feedback">
+          <p role="alert">{{ message(data.error()) }}</p>
+          <button type="button" class="button secondary" (click)="data.reload()">Réessayer</button>
+        </div>
+      } @else if (data.value(); as loaded) {
+        <form class="panel listing-form" [formGroup]="form" [attr.aria-busy]="saving()" (ngSubmit)="save()" novalidate>
+          <div class="listing-form-grid">
+            <div class="field">
+              <label for="listing-type">Type d’annonce</label>
+              <select id="listing-type" formControlName="type">
+                <option value="LOST">Objet perdu</option>
+                <option value="FOUND">Objet trouvé</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="listing-category">Catégorie</label>
+              <select id="listing-category" formControlName="category"
+                [attr.aria-invalid]="invalid('category')" [attr.aria-describedby]="invalid('category') ? 'listing-category-error' : null">
+                <option value="">Choisir une catégorie</option>
+                @for (category of loaded.options.categories; track category.id) {
+                  <option [value]="category.id">{{ category.label }}</option>
+                }
+              </select>
+              @if (invalid('category')) { <p class="field-error" id="listing-category-error">Choisissez une catégorie.</p> }
+            </div>
+            <div class="field">
+              <label for="listing-zone">Zone du campus</label>
+              <select id="listing-zone" formControlName="zoneId"
+                [attr.aria-invalid]="invalid('zoneId')" [attr.aria-describedby]="invalid('zoneId') ? 'listing-zone-error' : 'listing-zone-hint'">
+                <option value="">Choisir une zone</option>
+                @for (zone of loaded.options.zones; track zone.id) {
+                  <option [value]="zone.id">{{ zone.label }}</option>
+                }
+              </select>
+              <p class="muted hint" id="listing-zone-hint">La zone est approximative.</p>
+              @if (invalid('zoneId')) { <p class="field-error" id="listing-zone-error">Choisissez une zone.</p> }
+            </div>
+            <div class="field">
+              <label for="listing-date">Date de l’événement</label>
+              <input id="listing-date" type="date" formControlName="eventDate"
+                [attr.aria-invalid]="invalid('eventDate')" [attr.aria-describedby]="invalid('eventDate') ? 'listing-date-error' : null">
+              @if (invalid('eventDate')) { <p class="field-error" id="listing-date-error">Saisissez une date valide.</p> }
+            </div>
+          </div>
+          <div class="field">
+            <label for="listing-title">Titre</label>
+            <input id="listing-title" formControlName="title" maxlength="120" placeholder="Ex. Trousseau de clés"
+              [attr.aria-invalid]="invalid('title')" [attr.aria-describedby]="invalid('title') ? 'listing-title-error' : null">
+            @if (invalid('title')) { <p class="field-error" id="listing-title-error">Saisissez un titre de 120 caractères maximum.</p> }
+          </div>
+          <div class="field">
+            <label for="listing-description">Description publique</label>
+            <textarea id="listing-description" rows="5" formControlName="description" maxlength="2000"
+              [attr.aria-invalid]="invalid('description')" [attr.aria-describedby]="invalid('description') ? 'listing-description-error listing-public-hint' : 'listing-public-hint'"></textarea>
+            <p class="muted hint" id="listing-public-hint">Ne publiez ni coordonnées personnelles, ni numéro de série, ni justificatif d’identité.</p>
+            @if (invalid('description')) { <p class="field-error" id="listing-description-error">Saisissez une description de 2 000 caractères maximum.</p> }
+          </div>
+          <div class="field listing-private">
+            <label for="listing-private">Détails privés <span class="muted">(facultatif)</span></label>
+            <textarea id="listing-private" rows="3" formControlName="privateDetails" maxlength="500"
+              aria-describedby="listing-private-hint" [attr.aria-invalid]="invalid('privateDetails')"></textarea>
+            <p class="muted hint" id="listing-private-hint">Gardez ici un signe distinctif visible uniquement par vous. Maximum 500 caractères.</p>
+          </div>
+          @if (error()) { <p class="feedback error" role="alert">{{ error() }}</p> }
+          <div class="listing-controls">
+            <button type="submit" class="button primary" [disabled]="saving()" [attr.aria-busy]="saving()">
+              {{ saving() ? 'Enregistrement…' : id() ? 'Enregistrer les modifications' : 'Publier l’annonce' }}
+            </button>
+            <a class="button secondary" [routerLink]="id() ? ['/mes-annonces', id()] : ['/mes-annonces']">Annuler</a>
+          </div>
+        </form>
+      }
+    </section>
+  `,
+})
+export class ListingForm {
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly api = inject(ListingApi);
+  private readonly destroyRef = inject(DestroyRef);
+  protected readonly id = toSignal(this.route.paramMap.pipe(map(params => params.get('id'))), {
+    initialValue: this.route.snapshot.paramMap.get('id'),
+  });
+  protected readonly form = inject(FormBuilder).nonNullable.group({
+    type: ['LOST' as ListingType, Validators.required],
+    category: ['', Validators.required],
+    zoneId: ['', Validators.required],
+    eventDate: ['', [Validators.required, Validators.pattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/)]],
+    title: ['', [Validators.required, Validators.maxLength(120)]],
+    description: ['', [Validators.required, Validators.maxLength(2000)]],
+    privateDetails: ['', Validators.maxLength(500)],
+  });
+  protected readonly data = rxResource({
+    params: () => ({ id: this.id() }),
+    stream: ({ params }) => forkJoin({
+      options: this.api.options,
+      listing: params.id ? this.api.get(params.id, true) : of(null),
+    }),
+  });
+  protected readonly saving = signal(false);
+  protected readonly error = signal('');
+  protected readonly message = listingError;
+
+  constructor() {
+    redirectOnSessionEnd();
+    effect(() => {
+      if (!this.data.hasValue()) return;
+      const listing = this.data.value().listing;
+      if (listing) {
+        const { type, category, zoneId, eventDate, title, description, privateDetails } = listing;
+        this.form.reset({ type, category, zoneId, eventDate, title, description, privateDetails: privateDetails ?? '' });
+      } else {
+        this.form.reset();
+      }
+    });
+  }
+
+  protected invalid(name: keyof typeof this.form.controls) {
+    const control = this.form.controls[name];
+    return control.touched && control.invalid ? 'true' : null;
+  }
+
+  protected save() {
+    if (this.saving()) return;
+    const { title, description, privateDetails } = this.form.getRawValue();
+    this.form.patchValue({ title: title.trim(), description: description.trim(), privateDetails: privateDetails.trim() });
+    this.error.set('');
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      this.error.set('Vérifiez les champs signalés avant d’enregistrer.');
+      return;
+    }
+
+    const id = this.id();
+    this.saving.set(true);
+    this.api.save(this.form.getRawValue(), id ?? undefined).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.saving.set(false)),
+    ).subscribe({
+      next: listing => {
+        this.api.notice.set(id ? 'Votre annonce a été modifiée.' : 'Votre annonce a été publiée.');
+        void this.router.navigate(['/mes-annonces', listing.id], { replaceUrl: true });
+      },
+      error: error => this.error.set(listingError(error)),
+    });
+  }
+}

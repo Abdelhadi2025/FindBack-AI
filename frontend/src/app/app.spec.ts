@@ -3,14 +3,22 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { of } from 'rxjs';
 import { App } from './app';
 import { routes } from './app.routes';
+import { ListingApi } from './listings/listing-api';
 
 describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideRouter(routes), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter(routes), provideHttpClient(), provideHttpClientTesting(),
+        { provide: ListingApi, useValue: {
+          options: of({ zones: [], categories: [] }),
+          list: () => of({ items: [], page: 1, limit: 12, total: 0 }),
+        } },
+      ],
     })
       .compileComponents();
   });

@@ -1,0 +1,95 @@
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { Injectable, inject, signal } from '@angular/core';
+import { catchError, map, shareReplay, throwError, type Observable } from 'rxjs';
+import { AuthService } from '../auth.service';
+
+export type ListingType = 'LOST' | 'FOUND';
+export interface ListingInput {
+  title: string;
+  description: string;
+  category: string;
+  type: ListingType;
+  zoneId: string;
+  eventDate: string;
+  privateDetails?: string;
+}
+export interface Listing extends ListingInput {
+  id: string;
+  status: 'ACTIVE' | 'CLOSED';
+  createdAt: string;
+  updatedAt: string;
+}
+export interface ListingOption { id: string; label: string }
+export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[] }
+export interface ListingPage { items: Listing[]; page: number; limit: number; total: number }
+export interface ListingQuery { page: number; type: ListingType | ''; q: string }
+
+@Injectable({ providedIn: 'root' })
+export class ListingApi {
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  private readonly base = '/api/listings';
+  readonly notice = signal('');
+  readonly options = this.http.get<ListingOptions>(this.base + '/options').pipe(shareReplay({
+    bufferSize: 1, refCount: true,
+  }));
+
+  list(query: ListingQuery, own: boolean) {
+    let params = new HttpParams().set('page', query.page);
+    if (query.type) params = params.set('type', query.type);
+    if (!own && query.q) params = params.set('q', query.q);
+    const request = this.http.get<ListingPage>(this.base + (own ? '/mine' : ''), { params });
+    return own ? this.protected(request) : request;
+  }
+
+  get(id: string, own: boolean) {
+    const request = this.http.get<{ listing: Listing }>(this.base + (own ? '/mine/' : '/') + encodeURIComponent(id))
+      .pipe(map(response => response.listing));
+    return own ? this.protected(request) : request;
+  }
+
+  save(input: ListingInput, id?: string) {
+    const request = id
+      ? this.http.put<{ listing: Listing }>(this.base + '/' + encodeURIComponent(id), input)
+      : this.http.post<{ listing: Listing }>(this.base, input);
+    return this.protected(request.pipe(map(response => response.listing)));
+  }
+
+  close(id: string) {
+    return this.protected(this.http.post<{ listing: Listing }>(this.base + '/' + encodeURIComponent(id) + '/close', {})
+      .pipe(map(response => response.listing)));
+  }
+
+  remove(id: string) {
+    return this.protected(this.http.delete<void>(this.base + '/' + encodeURIComponent(id)));
+  }
+
+  takeNotice() {
+    const message = this.notice();
+    this.notice.set('');
+    return message;
+  }
+
+  private protected<T>(request: Observable<T>) {
+    return request.pipe(catchError((error: HttpErrorResponse) => {
+      if (error.status === 401) this.auth.expireSession();
+      return throwError(() => error);
+    }));
+  }
+}
+
+export function listingLabel(options: ListingOption[], id: string) {
+  return options.find(option => option.id === id)?.label ?? 'Non renseigné';
+}
+
+export function listingError(error: unknown) {
+  const status = error instanceof HttpErrorResponse ? error.status : 0;
+  switch (status) {
+    case 400: return 'Vérifiez les informations saisies.';
+    case 401: return 'Votre session a pris fin. Reconnectez-vous pour continuer.';
+    case 403: return 'Cette action n’est pas autorisée depuis cette adresse.';
+    case 404: return 'Cette annonce est introuvable ou n’est plus disponible.';
+    case 429: return 'Trop de consultations depuis votre réseau. Réessayez dans un instant.';
+    default: return 'Le service des annonces est indisponible. Réessayez dans un instant.';
+  }
+}

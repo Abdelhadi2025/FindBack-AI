@@ -14,7 +14,7 @@ npm.cmd --prefix backend start
 
 `ci` installe les versions enregistrées dans les deux fichiers `package-lock.json`. `build` produit le site Angular et compile le serveur TypeScript. `start` sert les deux à la même adresse. Ouvrir `http://localhost:3000` puis **État du service**. La vue interroge `/api/health` sur la même origine et peut être rechargée directement.
 
-Pour connecter Atlas en local, copier `backend/.env.example` dans `backend/.env` et renseigner `MONGODB_URI` dans ce fichier ignoré par Git. `PORT` vaut 3000 par défaut. Sans URI, le socle démarre en local et l’API de santé renvoie `503`. Une connexion MongoDB prête donne `200`. En production, la présence de l’URI est obligatoire.
+Pour connecter Atlas en local, copier `backend/.env.example` dans `backend/.env` et renseigner `MONGODB_URI` dans ce fichier ignoré par Git. `PORT` vaut 3000 par défaut. Sans URI, le socle démarre en local et l’API de santé renvoie `503`. Elle renvoie `200` après la connexion à MongoDB et la préparation des index des annonces. En production, la présence de l’URI est obligatoire.
 
 ## Tests
 
@@ -23,7 +23,7 @@ npm.cmd --prefix frontend test -- --watch=false
 npm.cmd --prefix backend test
 ```
 
-Les tests Angular vérifient la route d’accueil et les états de la réponse HTTP. Les tests Node contrôlent la configuration, les réponses Express et l’état de santé avec une disponibilité de base simulée.
+Les tests Angular couvrent les parcours et états d’interface, dont les dates civiles et le focus pendant la pagination. Les tests Node couvrent Express et incluent un test d’intégration avec de vrais cookies et une instance MongoDB 8.3.16 jetable, démarrée sur la boucle locale avec ses propres fichiers temporaires. Ce test n’utilise pas `MONGODB_URI`. Le premier lancement télécharge le binaire officiel et nécessite donc un accès réseau ou un binaire compatible déjà disponible via `MONGOMS_SYSTEM_BINARY`.
 
 ## Déploiement prévu sur Render
 
@@ -75,3 +75,23 @@ npm.cmd --prefix frontend start
 ```
 
 Ouvrir `http://localhost:4200`. Le proxy Angular transfère `/api/**` à Express sur le port 3000 et conserve l’origine du navigateur. Pour utiliser de nouveau la compilation servie par Express sur le port 3000, retirer la valeur locale `APP_ORIGIN` ou l’ajuster à `http://localhost:3000`, puis redémarrer Express.
+
+## Mission 3 — Annonces et catalogue
+
+Le catalogue des annonces actives est accessible depuis l’accueil et `/annonces`. `/publier` et `/mes-annonces` nécessitent une session. Un auteur peut modifier, clôturer ou supprimer ses annonces. Une annonce clôturée reste visible dans son espace et disparaît du catalogue public. Les photos et le rapprochement sont traités dans des missions distinctes.
+
+La liste des [zones pilotes](SPEC.md) est définie dans `backend/src/listing-options.ts`. Un formulaire transmet le code de zone et la date civile au format `YYYY-MM-DD`. Les coordonnées de référence restent sur le serveur, et les détails privés sont visibles uniquement par l’auteur. Au démarrage, le compte Atlas doit pouvoir créer les index de la collection des annonces. L’API renvoie `503` tant qu’ils ne sont pas prêts.
+
+| Méthode et route | Accès et résultat |
+|---|---|
+| `GET /api/listings/options` | Public, catégories et zones avec les libellés français |
+| `GET /api/listings` | Public, catalogue actif, `q`, `type`, `page`, `limit` |
+| `GET /api/listings/:id` | Public, détail actif sans données privées |
+| `GET /api/listings/mine` | Session, annonces du compte, `type`, `page`, `limit` |
+| `GET /api/listings/mine/:id` | Auteur, détail et signes distinctifs privés |
+| `POST /api/listings` | Session, crée une annonce active et renvoie `201` |
+| `PUT /api/listings/:id` | Auteur, remplace les champs éditables |
+| `POST /api/listings/:id/close` | Auteur, clôture idempotente |
+| `DELETE /api/listings/:id` | Auteur, supprime l’annonce et renvoie `204` |
+
+La recherche indexée porte sur le titre et la description publics. La pagination commence à `1` avec 12 annonces par page, jusqu’à 24 sur demande et un maximum de 1 000 pages. Les lectures du catalogue et du détail publics partagent un quota de 300 requêtes par minute par adresse IPv4 ou préfixe IPv6 `/56`, et renvoient `429` avec `Retry-After` au-delà. Chaque requête MongoDB de lecture ou de comptage dispose d’un délai d’exécution serveur de deux secondes. Une annonce clôturée renvoie `404` sur sa route publique. Une annonce appartenant à un autre compte renvoie `404` sur les routes de gestion. Les écritures restent soumises au contrôle d’origine Express.

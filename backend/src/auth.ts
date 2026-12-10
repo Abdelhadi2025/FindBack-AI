@@ -1,11 +1,9 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { isIP } from 'node:net';
 import bcrypt from 'bcryptjs';
 import express, { type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
-import { ipKeyGenerator, rateLimit, type Options } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import type { PublicUser, UserStore } from './user.js';
-import { handleRequestError, logRequestFailure } from './security.js';
+import { handleRequestError, limitRequests as limit, logRequestFailure } from './security.js';
 
 const sessionSeconds = 15 * 60;
 const issuer = 'findback-ai';
@@ -50,23 +48,6 @@ function readSession(cookieHeader: string | undefined, cookieName: string, secre
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) return 'expired' as const;
   }
-}
-
-function networkKey(request: Request) {
-  const ip = request.ip;
-  return ipKeyGenerator(ip && isIP(ip) ? ip : request.socket.remoteAddress ?? 'unknown');
-}
-
-function limit(options: Partial<Options>) {
-  return rateLimit({
-    keyGenerator: networkKey,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (_request, response) => {
-      response.status(429).json({ error: 'Too many requests. Try again later.' });
-    },
-    ...options,
-  });
 }
 
 export function createAuth(options: AuthOptions) {
