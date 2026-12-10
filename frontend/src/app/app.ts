@@ -2,26 +2,28 @@ import { Component, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from './auth.service';
+import { Brand, Icon } from './ui';
 
 @Component({
-  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, Brand, Icon],
   selector: 'app-root',
   template: `
+    <a class="skip-link" href="#contenu">Aller au contenu</a>
     <header class="site-header">
-      <div class="site-bar">
-        <a class="brand" routerLink="/"><span class="brand-mark" aria-hidden="true">F</span> FindBack AI</a>
+      <div class="site-bar wrap">
+        <fb-brand />
         <nav class="site-nav" aria-label="Navigation principale">
-          <a routerLink="/etat-du-service" routerLinkActive="current" ariaCurrentWhenActive="page">État du service</a>
+          <a class="health-link" routerLink="/etat-du-service" routerLinkActive="current" ariaCurrentWhenActive="page"><fb-icon name="activity" /> État du service</a>
           @if (auth.user()) {
-            <a routerLink="/tableau-de-bord" routerLinkActive="current" ariaCurrentWhenActive="page">Mon espace</a>
+            <a class="button secondary" routerLink="/tableau-de-bord" routerLinkActive="current" ariaCurrentWhenActive="page"><fb-icon name="grid" /> Mon espace</a>
           } @else {
-            <a routerLink="/connexion" routerLinkActive="current" ariaCurrentWhenActive="page">Connexion</a>
+            <a class="nav-link" routerLink="/connexion" routerLinkActive="current" ariaCurrentWhenActive="page">Connexion</a>
             <a class="button primary" routerLink="/inscription">Créer un compte</a>
           }
         </nav>
       </div>
     </header>
-    <main>
+    <main id="contenu" tabindex="-1">
       <router-outlet />
     </main>
   `,

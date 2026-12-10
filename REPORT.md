@@ -57,3 +57,16 @@ L’interface comprend les pages d’inscription et de connexion, le tableau de 
 - Le cookie de session porte le préfixe `__Host-`, les attributs `Secure`, `HttpOnly`, `SameSite=Lax` et `Path=/`, sans attribut `Domain`, avec une durée de 15 minutes. La valeur du cookie est inaccessible à JavaScript.
 - La connexion invalide le cookie précédent. La déconnexion renvoie `204`, supprime le cookie et la réutilisation de la session révoquée renvoie `401`. Une écriture sans en-tête `Origin` ou avec une origine tierce renvoie `403`.
 - `GET /api/health` a renvoyé HTTP 200 avec Atlas connecté avant et après le parcours. La suppression des seuls comptes synthétiques créés pour ces contrôles a été confirmée dans Atlas. Un premier essai a été interrompu par une erreur du script d’inspection du cookie. L’essai complet a réussi après correction du script.
+
+## Refonte visuelle — interface Angular
+
+- L’accueil, l’inscription, la connexion, le tableau de bord, le profil et l’état du service partagent la nouvelle identité et les conventions du [système de design](DESIGN_SYSTEM.md). L’aperçu du rapprochement utilise un exemple fictif identifié comme démonstration.
+- Validation locale : 9 tests Angular et 6 tests Express réussis, avec compilation Angular de production et compilation TypeScript réussies. Les contrats et le code du serveur Express sont inchangés.
+- Revue Chrome à 375, 768 et 1440 px, avec inspection des captures sur mobile et ordinateur. Vérification du lien d’évitement, du contrôle clavier de visibilité du mot de passe, du chargement d’Inter et de l’absence de débordement horizontal. Le texte secondaire atteint 4,55:1 sur le fond principal. Le texte des boutons principaux atteint 6,29:1.
+- Avec Atlas : inscription, garde des pages privées, rechargement du profil, refus d’un mot de passe invalide, connexion, déconnexion et refus de réutilisation du cookie révoqué. La première exécution du contrôle Chrome a échoué sur une vérification trop précoce du changement de type du champ. La relance avec attente de l’état du navigateur a réussi. Les comptes synthétiques ont été supprimés.
+
+### Itération Midnight Violet
+
+- La palette sombre, le symbole de convergence et les surfaces violettes sont documentés dans le [système de design](DESIGN_SYSTEM.md). L’atelier de rapprochement compare deux jeux de données fictifs, avec des critères visibles et un résultat annoncé aux technologies d’assistance. Il ne fait aucun appel au serveur.
+- Chrome à 375, 768 et 1440 px : revue de l’accueil, de l’inscription, de la connexion, de l’espace personnel, du profil et de l’état du service. La revue a conduit à équilibrer les titres et à adoucir la transition lumineuse sous la navigation. Vérification du clavier, du pointeur et de la préférence de mouvement réduit.
+- Les 10 tests Angular et les 6 tests Express ont réussi, ainsi que les compilations de production. Le parcours réel avec Atlas a validé l’inscription, la connexion, l’accès privé, le rechargement du profil et la révocation de session après déconnexion. Les comptes synthétiques ont été supprimés. Aucun changement de contrat API.

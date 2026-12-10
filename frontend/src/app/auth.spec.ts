@@ -77,9 +77,25 @@ describe('Authentification', () => {
     }
     submit();
     harness.detectChanges();
-    expect(page.querySelector('button')?.textContent).toContain('Création en cours');
+    expect(page.querySelector('button[type=submit]')?.textContent).toContain('Création en cours');
     http.expectOne('/api/auth/register').flush({}, { status: 409, statusText: 'Conflict' });
     harness.detectChanges();
     expect(page.querySelector('[role=alert]')?.textContent).toContain('Un compte utilise déjà cette adresse');
+  });
+
+  it('reveals and masks passwords without submitting the form', async () => {
+    const harness = await RouterTestingHarness.create('/connexion');
+    const page = harness.routeNativeElement!;
+    const input = page.querySelector<HTMLInputElement>('#password')!;
+    const toggle = page.querySelector<HTMLButtonElement>('[aria-controls=password]')!;
+    expect(input.type).toBe('password');
+    toggle.click();
+    harness.detectChanges();
+    expect(input.type).toBe('text');
+    expect(toggle.getAttribute('aria-label')).toBe('Masquer le mot de passe');
+    toggle.click();
+    harness.detectChanges();
+    expect(input.type).toBe('password');
+    http.expectNone('/api/auth/login');
   });
 });
