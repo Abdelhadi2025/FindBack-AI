@@ -70,3 +70,12 @@ L’interface comprend les pages d’inscription et de connexion, le tableau de 
 - La palette sombre, le symbole de convergence et les surfaces violettes sont documentés dans le [système de design](DESIGN_SYSTEM.md). L’atelier de rapprochement compare deux jeux de données fictifs, avec des critères visibles et un résultat annoncé aux technologies d’assistance. Il ne fait aucun appel au serveur.
 - Chrome à 375, 768 et 1440 px : revue de l’accueil, de l’inscription, de la connexion, de l’espace personnel, du profil et de l’état du service. La revue a conduit à équilibrer les titres et à adoucir la transition lumineuse sous la navigation. Vérification du clavier, du pointeur et de la préférence de mouvement réduit.
 - Les 10 tests Angular et les 6 tests Express ont réussi, ainsi que les compilations de production. Le parcours réel avec Atlas a validé l’inscription, la connexion, l’accès privé, le rechargement du profil et la révocation de session après déconnexion. Les comptes synthétiques ont été supprimés. Aucun changement de contrat API.
+
+### Acceptation finale de Mission 2 — Midnight Violet
+
+**État** — Mission 2 terminée et vérifiée le 10 décembre 2026. La version `d327b86` est déployée sur [Render](https://findback-ai-tgu4.onrender.com). Les fichiers JavaScript et CSS servis correspondent octet pour octet à la compilation locale de production.
+
+- Vérification avant déploiement : 10 tests Angular et 6 tests Express réussis, aucune erreur. Les deux compilations de production ont réussi. Chrome a validé le parcours local à 375, 768 et 1440 px. L’analyse Git des fichiers suivis, de l’historique et du diff indexé n’a trouvé aucune valeur de configuration sensible.
+- Parcours HTTPS : atelier de démonstration interactif, inscription et refus du doublon (`409`), connexion et refus du mot de passe invalide (`401`), tableau de bord protégé, profil rechargé sur mobile et déconnexion (`204`). Les deux routes privées redirigent vers la connexion sans session.
+- Le cookie `__Host-` utilise `Secure`, `HttpOnly`, `SameSite=Lax` et `Path=/`, sans attribut `Domain`, pour une durée de 15 minutes. Une écriture sans origine ou depuis une origine tierce renvoie `403`. Un cookie remplacé ou révoqué renvoie `401` lorsqu’il est réutilisé.
+- `/api/health` a renvoyé HTTP 200 avec Atlas connecté avant et après le parcours. La suppression des seuls comptes synthétiques créés pour les vérifications locale et de production a été confirmée.
