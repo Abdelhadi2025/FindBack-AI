@@ -94,6 +94,11 @@ import { CalendarDate, ListingLoading } from './listing-ui';
               aria-describedby="listing-private-hint" [attr.aria-invalid]="invalid('privateDetails')"></textarea>
             <p class="muted hint" id="listing-private-hint">Gardez ici un signe distinctif visible uniquement par vous. Maximum 500 caractères.</p>
           </div>
+          @if (loaded.options.photosEnabled) {
+            <p class="muted">Si l’analyse visuelle est activée, la photo sans métadonnées est envoyée à OpenAI pour
+              décrire l’objet et améliorer les rapprochements. Cadrez uniquement l’objet. Évitez les visages,
+              les coordonnées, les documents personnels et les réponses aux questions de propriété.</p>
+          }
           <fb-listing-photo-input [existing]="existingPhoto()" [enabled]="loaded.options.photosEnabled === true"
             [busy]="saving()" [draft]="photoDraft()" (draftChange)="photoDraft.set($event)" />
           @if (uploadProgress(); as progress) {

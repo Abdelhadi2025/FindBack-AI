@@ -25,6 +25,13 @@ export interface ListingOptions { zones: ListingOption[]; categories: ListingOpt
 export interface ListingPage { items: Listing[]; page: number; limit: number; total: number }
 export interface ListingQuery { page: number; type: ListingType | ''; q: string }
 export type TextAnalysisState = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'NOT_REQUESTED' | 'UNAVAILABLE' | 'CLOSED';
+export type PhotoAnalysisState = TextAnalysisState | 'NO_PHOTO';
+export interface AnalysisStatus<State extends string> {
+  state: State;
+  canRetry: boolean;
+  deferredReason?: 'QUOTA';
+  nextEligibleAt?: string;
+}
 export interface RankedMatch {
   listing: { id: string; title: string; type: ListingType; zoneLabel: string | null; eventDate: string };
   score: number;
@@ -32,14 +39,16 @@ export interface RankedMatch {
   text: number;
   geography: number | null;
   time: number;
-  visual: null;
+  visual: number | null;
+  visualEvidence?: { compared: number; matched: number };
   distanceKm: number | null;
   daysElapsed: number;
-  weights: { text: number; geography: number; time: number; visual: 0 };
+  weights: { text: number; geography: number; time: number; visual: number };
 }
 export interface ListingMatches {
   source: { id: string; title: string; type: ListingType };
-  analysis: { state: TextAnalysisState; canRetry: boolean; deferredReason?: 'QUOTA'; nextEligibleAt?: string };
+  analysis: AnalysisStatus<TextAnalysisState>;
+  photoAnalysis?: AnalysisStatus<PhotoAnalysisState>;
   matches: RankedMatch[];
 }
 
@@ -73,6 +82,10 @@ export class ListingApi {
 
   retryAnalysis(id: string) {
     return this.protected(this.http.post<{ state: 'PENDING' }>(this.base + '/mine/' + encodeURIComponent(id) + '/analysis/retry', {}));
+  }
+
+  retryPhotoAnalysis(id: string) {
+    return this.protected(this.http.post<{ state: 'PENDING' }>(this.base + '/mine/' + encodeURIComponent(id) + '/photo-analysis/retry', {}));
   }
 
   save(input: ListingInput, id?: string, expectedAccount?: string) {

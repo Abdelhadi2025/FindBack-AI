@@ -1,5 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
-import { Listing, listingView, mongoListingReads, ownerFields, pendingTextAnalysis, queryDeadlineMs, type ListingInput, type ListingStore,
+import { Listing, listingView, mongoListingReads, ownerFields, pendingTextAnalysis, pendingVisualAnalysis, queryDeadlineMs, type ListingInput, type ListingStore,
   type ListingView, type PhotoReference } from './listing.js';
 import { PhotoCleanup, queuePhotoCleanup } from './photo-cleanup.js';
 import { User } from './user.js';
@@ -45,7 +45,9 @@ export function currentTextInput(id: string, version: number) {
 
 // Match this predicate in the same MongoDB write that persists a future visual result.
 export function currentVisualInput(id: string, version: number) {
-  return { _id: id, status: 'ACTIVE' as const, 'photo.key': { $exists: true }, visualInputVersion: version };
+  return { _id: id, status: 'ACTIVE' as const, 'photo.key': { $exists: true },
+    ...(version === 0 ? { $or: [{ visualInputVersion: 0 }, { visualInputVersion: { $exists: false } }] } :
+      { visualInputVersion: version }) };
 }
 
 export interface ListingPhotoStore {
@@ -57,6 +59,7 @@ export interface ListingPhotoStore {
 export function createListingService(
   { writesPerHour, activePerAccount }: { writesPerHour: number; activePerAccount: number },
   now: () => number = Date.now,
+  queueVisual = false,
 ): ListingStore & ListingPhotoStore {
   async function writeAllowance(owner: string, session?: ClientSession) {
     const time = now();
@@ -110,7 +113,8 @@ export function createListingService(
           const claimed = await PhotoCleanup.deleteOne({ _id: photo.key, attachUntil: { $gt: new Date() } }, { session });
           if (claimed.deletedCount !== 1) throw new ListingError('PHOTO_CHANGED');
         }
-        const mutation = photo ? { $set: { photo } } : { $unset: { photo: '' } };
+        const mutation = photo && queueVisual ? { $set: { photo, visualAnalysis: pendingVisualAnalysis() } } :
+          photo ? { $set: { photo }, $unset: { visualAnalysis: '' } } : { $unset: { photo: '', visualAnalysis: '' } };
         const listing = await Listing.findOneAndUpdate({ _id: id, owner, status: 'ACTIVE' }, {
           ...mutation, $inc: { visualInputVersion: 1, matchInputVersion: 1 },
         }, { session, returnDocument: 'after', runValidators: true }).select(ownerFields).lean();

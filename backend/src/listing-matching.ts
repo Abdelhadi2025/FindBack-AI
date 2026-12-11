@@ -5,6 +5,7 @@ import { currentTextInput } from './listing-service.js';
 import { EmbeddingError, embeddingIdentity, embeddingTimeoutMs, publicEmbeddingInput, validEmbedding, type Embed } from './embeddings.js';
 import { acquireEmbedding, EmbeddingBudget, EmbeddingCache, leaseMs, nextUtcDay, releaseEmbedding, reserveEmbeddingCall, saveEmbedding } from './embedding-store.js';
 import { rankMatches, type MatchInput } from './matching-score.js';
+import { currentVisual, retryVisual, visualStatus } from './visual-worker.js';
 
 const maxAttempts = 3;
 const maxManualRetries = 2;
@@ -105,7 +106,8 @@ export function createEmbeddingWorker(config: MatchingConfig, embed: Embed, now 
   };
 }
 
-export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum' | 'overallMinimum'>, providerReady: () => boolean) {
+export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum' | 'overallMinimum'>, providerReady: () => boolean,
+  visual = { enabled: false, ready: () => false }) {
   function current(row: { textAnalysis?: TextAnalysis; textInputVersion?: number }) {
     const analysis = row.textAnalysis;
     return analysis?.state === 'COMPLETED' && analysis.model === embeddingIdentity &&
@@ -113,11 +115,13 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
   }
 
   async function get(id: string, owner: string) {
-    const row = await Listing.findOne({ _id: id, owner }).select(matchingFields).maxTimeMS(queryDeadlineMs).lean();
+    const row = await Listing.findOne({ _id: id, owner }).select(`${matchingFields} photo.width visualInputVersion visualAnalysis`)
+      .maxTimeMS(queryDeadlineMs).lean();
     if (!row) return null;
     const source = { id, title: row.title, type: row.type };
+    const photoAnalysis = visualStatus(visual.enabled ? row : { ...row, visualAnalysis: undefined }, visual.ready());
     const status = (state: TextAnalysis['state'] | 'CLOSED' | 'UNAVAILABLE' | 'NOT_REQUESTED', canRetry = false) =>
-      ({ source, analysis: { state, canRetry }, matches: [] });
+      ({ source, analysis: { state, canRetry }, photoAnalysis, matches: [] });
     if (row.status !== 'ACTIVE') return status('CLOSED');
     const vector = current(row);
     if (!vector) {
@@ -128,7 +132,7 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
       if (row.textAnalysis.state === 'PENDING' && row.textAnalysis.deferredReason === 'QUOTA' &&
           row.textAnalysis.nextAt && row.textAnalysis.nextAt.getTime() > Date.now()) {
         return { source, analysis: { state: 'PENDING' as const, canRetry: false,
-          deferredReason: 'QUOTA' as const, nextEligibleAt: row.textAnalysis.nextAt.toISOString() }, matches: [] };
+          deferredReason: 'QUOTA' as const, nextEligibleAt: row.textAnalysis.nextAt.toISOString() }, photoAnalysis, matches: [] };
       }
       return status(row.textAnalysis.state);
     }
@@ -138,11 +142,13 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
       status: 'ACTIVE', owner: { $ne: owner }, type: lost ? 'FOUND' : 'LOST',
       eventDate: lost ? { $gte: row.eventDate } : { $lte: row.eventDate },
       'textAnalysis.state': 'COMPLETED', 'textAnalysis.model': embeddingIdentity,
-    }).select(matchingFields).sort({ eventDate: order, _id: order }).limit(candidateLimit).maxTimeMS(queryDeadlineMs).lean();
+    }).select(visual.enabled ? `${matchingFields} photo.width visualInputVersion visualAnalysis` : matchingFields)
+      .sort({ eventDate: order, _id: order }).limit(candidateLimit).maxTimeMS(queryDeadlineMs).lean();
 
     const toInput = (listing: typeof row, vector: number[]) => ({
       id: listing._id.toHexString(), owner: listing.owner.toHexString(), type: listing.type, status: listing.status,
       eventDate: listing.eventDate, location: zones.get(listing.zoneId), vector,
+      visualAttributes: visual.enabled ? currentVisual(listing) : undefined,
       title: listing.title, zoneId: listing.zoneId,
     });
     const inputs = candidates.flatMap(candidate => {
@@ -154,7 +160,7 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
         zoneLabel: campusZones.find(zone => zone.id === candidate.zoneId)?.label ?? null, eventDate: candidate.eventDate },
       ...evidence,
     }));
-    return { source, analysis: { state: 'COMPLETED' as const, canRetry: false }, matches };
+    return { source, analysis: { state: 'COMPLETED' as const, canRetry: false }, photoAnalysis, matches };
   }
 
   async function retry(id: string, owner: string) {
@@ -176,7 +182,7 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
     return updated.modifiedCount ? 'QUEUED' : 'CONFLICT';
   }
 
-  return { get, retry };
+  return { get, retry, retryPhoto: (id: string, owner: string) => retryVisual(id, owner, visual.ready()) };
 }
 
 export type ListingMatching = ReturnType<typeof createListingMatching>;

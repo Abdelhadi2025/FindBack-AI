@@ -25,6 +25,7 @@ function setup(initial: ReturnType<ListingApi['matches']>) {
   const api = {
     matches: vi.fn<ListingApi['matches']>().mockReturnValue(initial),
     retryAnalysis: vi.fn<ListingApi['retryAnalysis']>().mockReturnValue(of({ state: 'PENDING' })),
+    retryPhotoAnalysis: vi.fn<ListingApi['retryPhotoAnalysis']>().mockReturnValue(of({ state: 'PENDING' })),
   };
   TestBed.configureTestingModule({ providers: [
     provideHttpClient(), provideHttpClientTesting(),
@@ -43,9 +44,43 @@ it('presents the actual criteria, availability and public candidate link separat
   expect(page.querySelector('ol')?.textContent).toContain('88,4 / 100');
   expect(page.textContent).toContain('Complétude 70 %');
   expect(page.textContent).toContain('La propriété de l’objet reste à confirmer');
-  expect(page.querySelector('details dl')?.textContent).toContain('Critère visuelIndisponible');
+  expect(page.querySelector('details dl')?.textContent).toContain('Éléments visuels insuffisants · photo absente ou analyse indisponible');
   expect(page.querySelector(`a[href="/annonces/${candidate}"]`)?.textContent).toBe('Porte-clés violet');
   expect(page.querySelector('details summary')?.textContent).toBe('Détail du score');
+});
+
+it('explains insufficient visual evidence and displays the remaining normalized weights', async () => {
+  setup(of({ ...completed, matches: [{
+    ...completed.matches[0], visualEvidence: { matched: 2, compared: 2 },
+    weights: { visual: 0, text: 25 / 70, geography: 35 / 70, time: 10 / 70 },
+  }] }));
+  const harness = await RouterTestingHarness.create(path);
+  await harness.fixture.whenStable();
+  const page = harness.routeNativeElement!;
+  expect(page.querySelector('details dl')?.textContent).toContain('Éléments visuels insuffisants · moins de trois attributs comparables');
+  expect(page.querySelector('details dl')?.textContent).toContain('poids 50 %');
+  expect(page.textContent).toContain('Complétude 70 %');
+});
+
+it('explains visual evidence and requires a separate action with a privacy notice to retry a photo', async () => {
+  const visual = { ...completed, photoAnalysis: { state: 'FAILED', canRetry: true } as const, matches: [{
+    ...completed.matches[0], visual: 75, visualEvidence: { matched: 3, compared: 4 },
+    weights: { visual: 0.3, text: 0.25, geography: 0.35, time: 0.1 },
+  }] };
+  const api = setup(of(visual));
+  const harness = await RouterTestingHarness.create(path);
+  await harness.fixture.whenStable();
+  const page = harness.routeNativeElement!;
+  expect(page.textContent).toContain('Analyse du texte terminée.');
+  expect(page.textContent).toContain('L’analyse de la photo a échoué.');
+  expect(page.textContent).toContain('envoyez la photo sans métadonnées à OpenAI');
+  expect(page.querySelector('details dl')?.textContent).toContain('3 critères concordants sur 4 comparables');
+  const button = [...page.querySelectorAll('button')].find(item => item.textContent?.includes('Relancer l’analyse de la photo'));
+  expect(button).toBeDefined();
+  button!.click();
+  await harness.fixture.whenStable();
+  expect(api.retryPhotoAnalysis).toHaveBeenCalledWith(id);
+  expect(api.retryAnalysis).not.toHaveBeenCalled();
 });
 
 it('offers a retry only for eligible analysis, reloads the ranking and renders a genuine empty state', async () => {

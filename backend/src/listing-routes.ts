@@ -3,7 +3,7 @@ import { pipeline } from 'node:stream/promises';
 import { campusZones, listingCategories, listingTypes, publicListingOptions, type ListingType } from './listing-options.js';
 import type { ListingInput, ListingPageQuery, ListingStore } from './listing.js';
 import { ListingError, minimumEventDate, validEventDate } from './listing-service.js';
-import { maxPhotoBytes, PhotoError } from './photo-image.js';
+import { claimPhotoProcessing, maxPhotoBytes, PhotoError } from './photo-image.js';
 import type { PhotoService } from './photo-service.js';
 import type { ListingMatching } from './listing-matching.js';
 import { handleRequestError, isQueryTimeout, limitRequests, logRequestFailure } from './security.js';
@@ -113,6 +113,8 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
       keyGenerator: (_request, response) => response.locals.user.id });
     const retries = limitRequests({ identifier: 'matching-retry-account', windowMs: 60_000, limit: 6,
       keyGenerator: (_request, response) => response.locals.user.id });
+    const photoRetries = limitRequests({ identifier: 'visual-retry-account', windowMs: 60_000, limit: 6,
+      keyGenerator: (_request, response) => response.locals.user.id });
     router.get<{ id: string }>('/mine/:id/matches', reads, async (request, response) => {
       if (activeReads >= 4) {
         response.set('Retry-After', '2').status(503).json({ error: 'Matches temporarily unavailable.' });
@@ -136,11 +138,19 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
         case 'UNAVAILABLE': response.status(503).json({ code: 'ANALYSIS_UNAVAILABLE', error: 'Text analysis is unavailable.' }); break;
       }
     });
+    router.post<{ id: string }>('/mine/:id/photo-analysis/retry', photoRetries, async (request, response) => {
+      const result = await matching.retryPhoto(request.params.id, response.locals.user.id);
+      switch (result) {
+        case 'QUEUED': response.status(202).json({ state: 'PENDING' }); break;
+        case 'NOT_FOUND': response.status(404).json({ error: 'Listing not found.' }); break;
+        case 'CONFLICT': response.status(409).json({ code: 'ANALYSIS_RETRY_UNAVAILABLE', error: 'Analysis cannot be retried.' }); break;
+        case 'UNAVAILABLE': response.status(503).json({ code: 'ANALYSIS_UNAVAILABLE', error: 'Photo analysis is unavailable.' }); break;
+      }
+    });
   }
 
   if (photos) {
     const rawPhoto = express.raw({ type: () => true, limit: maxPhotoBytes, inflate: false });
-    let activeUploads = 0;
     const reads = limitRequests({ identifier: 'photo-read-network', windowMs: 60_000, limit: 1200 });
     const uploads = limitRequests({ identifier: 'photo-upload-network', windowMs: 60_000, limit: 90 });
     const accountUploads = limitRequests({
@@ -172,10 +182,10 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
     router.get('/:id/photo', reads, available, readPhoto(false));
     router.put('/:id/photo', uploads, requireAuth, matchDraftAccount, available, uploadAvailable, accountUploads,
       async (request: Request<{ id: string }>, response: Response) => {
-        if (activeUploads >= 1) throw new PhotoError('PHOTO_BUSY');
+        const release = claimPhotoProcessing();
+        if (!release) throw new PhotoError('PHOTO_BUSY');
         const owner = response.locals.user.id;
         const id = request.params.id;
-        activeUploads++;
         try {
           const version = await photos.prepare(id, owner);
           if (version === null) {
@@ -193,7 +203,7 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
           if (listing) response.json({ listing });
           else response.status(404).json({ error: 'Listing not found.' });
         } finally {
-          activeUploads--;
+          release();
         }
       });
     router.delete('/:id/photo', requireAuth, matchDraftAccount, available,

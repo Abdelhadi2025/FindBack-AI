@@ -1,4 +1,5 @@
 import mongoose, { Schema, type QueryFilter, type Types } from 'mongoose';
+import type { VisualAttributes } from './visual-analysis.js';
 import {
   campusZones, listingCategories, listingStatuses, listingTypes,
   type ListingStatus, type ListingType,
@@ -33,6 +34,14 @@ export function pendingTextAnalysis(): TextAnalysis {
   return { state: 'PENDING', nextAt: new Date(), attempts: 0, manualRetries: 0 };
 }
 
+export interface VisualAnalysis extends Omit<TextAnalysis, 'vector'> {
+  attributes?: VisualAttributes;
+}
+
+export function pendingVisualAnalysis(): VisualAnalysis {
+  return pendingTextAnalysis();
+}
+
 interface ListingRecord extends ListingInput {
   owner: Types.ObjectId;
   status: ListingStatus;
@@ -40,6 +49,7 @@ interface ListingRecord extends ListingInput {
   matchInputVersion: number;
   visualInputVersion: number;
   textAnalysis?: TextAnalysis;
+  visualAnalysis?: VisualAnalysis;
   photo?: PhotoReference;
   createdAt: Date;
   updatedAt: Date;
@@ -65,6 +75,18 @@ const textAnalysisSchema = new Schema<TextAnalysis>({
   vector: { type: [Number], default: undefined },
 }, { _id: false });
 
+const visualAnalysisSchema = new Schema<VisualAnalysis>({
+  state: { type: String, enum: textAnalysisStates, required: true },
+  nextAt: Date,
+  deferredReason: { type: String, enum: ['QUOTA'] },
+  runId: String,
+  attempts: { type: Number, required: true },
+  manualRetries: { type: Number, required: true },
+  model: String,
+  version: Number,
+  attributes: Schema.Types.Mixed,
+}, { _id: false });
+
 const schema = new Schema<ListingRecord>({
   title: { type: String, required: true, trim: true, maxlength: 120 },
   description: { type: String, required: true, trim: true, maxlength: 2000 },
@@ -79,6 +101,7 @@ const schema = new Schema<ListingRecord>({
   matchInputVersion: { type: Number, default: 0, select: false },
   visualInputVersion: { type: Number, default: 0, select: false },
   textAnalysis: { type: textAnalysisSchema, select: false, default: pendingTextAnalysis },
+  visualAnalysis: { type: visualAnalysisSchema, select: false },
   photo: { type: photoSchema, default: undefined },
 }, { timestamps: true, autoIndex: false, bufferCommands: false });
 

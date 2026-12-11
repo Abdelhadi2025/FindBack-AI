@@ -1,4 +1,5 @@
 import type { ListingType } from './listing-options.js';
+import { compareVisual, type VisualAttributes } from './visual-analysis.js';
 
 export interface MatchInput {
   id: string;
@@ -8,6 +9,7 @@ export interface MatchInput {
   eventDate: string;
   location?: { latitude: number; longitude: number };
   vector: readonly number[];
+  visualAttributes?: VisualAttributes;
 }
 
 export interface MatchScore {
@@ -16,10 +18,11 @@ export interface MatchScore {
   text: number;
   geography: number | null;
   time: number;
-  visual: null;
+  visual: number | null;
+  visualEvidence?: { compared: number; matched: number };
   distanceKm: number | null;
   daysElapsed: number;
-  weights: { text: number; geography: number; time: number; visual: 0 };
+  weights: { text: number; geography: number; time: number; visual: number };
 }
 
 export function cosineSimilarity(left: readonly number[], right: readonly number[]) {
@@ -64,12 +67,16 @@ export function scoreMatch(source: MatchInput, candidate: MatchInput, minima: { 
   const geography = distanceKm === null ? null : 100 * Math.exp(-distanceKm / 20);
   const time = 100 * Math.exp(-daysElapsed / 7);
   const geographyWeight = geography === null ? 0 : 35;
-  const completeness = 25 + geographyWeight + 10;
-  const score = Math.min(100, (25 * text + geographyWeight * (geography ?? 0) + 10 * time) / completeness);
+  const picture = compareVisual(source.visualAttributes, candidate.visualAttributes);
+  const visual = picture?.score ?? null;
+  const visualWeight = visual === null ? 0 : 30;
+  const completeness = 25 + geographyWeight + 10 + visualWeight;
+  const score = Math.min(100, (25 * text + geographyWeight * (geography ?? 0) + 10 * time + visualWeight * (visual ?? 0)) / completeness);
   if (score < minima.overallMinimum) return null;
   return {
-    score, completeness, text, geography, time, visual: null, distanceKm, daysElapsed,
-    weights: { text: 25 / completeness, geography: geographyWeight / completeness, time: 10 / completeness, visual: 0 },
+    score, completeness, text, geography, time, visual, distanceKm, daysElapsed,
+    ...(picture && { visualEvidence: { compared: picture.compared, matched: picture.matched } }),
+    weights: { text: 25 / completeness, geography: geographyWeight / completeness, time: 10 / completeness, visual: visualWeight / completeness },
   };
 }
 

@@ -3,6 +3,13 @@ import sharp from 'sharp';
 sharp.concurrency(1);
 sharp.cache(false);
 
+let processing = false;
+export function claimPhotoProcessing() {
+  if (processing) return undefined;
+  processing = true;
+  return () => { processing = false; };
+}
+
 export const maxPhotoBytes = 5 * 1024 * 1024;
 const maxInputSide = 6000;
 const maxInputPixels = 20_000_000;

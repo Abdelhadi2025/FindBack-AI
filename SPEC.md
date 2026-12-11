@@ -86,7 +86,7 @@ Contact requests: PENDING → ACCEPTED, REJECTED or CANCELLED. Only the recipien
 
 - BR01: An authenticated user can create either report type.
 - BR02: Enforce report ownership and contact request access on the server. Only the report author may modify, close or delete their report.
-- BR03: A photo is optional. Score visual similarity only when both photos have comparable attributes. Remove image metadata, including GPS data, before storage, display or submission to the AI provider.
+- BR03: A photo is optional. Score visual similarity only when at least three attributes have known values in both photos. Remove image metadata, including GPS data, before storage, display or submission to the AI provider.
 - BR04: Match only opposite report types, with distinct authors.
 - BR05: Found event date must be on or after lost event date, using consistent calendar-date semantics. This is a hard constraint for the MVP; users may correct inaccurate dates.
 - BR06: Match only active reports.
@@ -121,7 +121,7 @@ All criterion scores are bounded to [0, 100]. Use the following base weights for
 
 Geographic distance is straight-line distance between approximate coordinates (Haversine). Time difference is nonnegative calendar days. The 20 km and 7 day constants are proposed initial settings, not validated optimal values.
 
-Normalize attribute values before comparing them. Compare fields with known values in both photos and give each comparable field equal weight. Visual score is 100 × matching fields / comparable fields. With zero comparable fields, visual evidence is unavailable.
+Normalize attribute values before comparing them. Compare fields with known values in both photos and give each comparable field equal weight. With at least three comparable fields, the visual score is 100 × matching fields / comparable fields. With fewer than three, mark visual evidence as insufficient, omit its score and normalize the remaining available weights.
 
 ### 7.4 Missing data and normalization
 
@@ -200,7 +200,7 @@ Use synthetic pairs covering paraphrases, similar-looking unrelated items, incom
 | AC07 | Search by text, filter by LOST/FOUND and navigate catalogue pages | Results contain only active reports that meet the search and type filter. Pagination works. |
 | AC08 | Compare same-type, same-author, closed or chronologically incompatible reports | Candidate excluded regardless of similarity. |
 | AC09 | Compare compatible near and distant reports with identical other scores | Near report ranks higher; distance alone does not exclude candidate. |
-| AC10 | Score a pair with comparable photos, then with one photo missing or no shared known attributes | With comparable photos, apply weights of 30/25/35/10. Otherwise omit the visual score, normalize the remaining weights and show 70% completeness when the other criteria are available. |
+| AC10 | Score pairs with three, two, one and zero comparable visual attributes, and with one photo missing | With at least three comparable attributes and all criteria available, apply weights of 30/25/35/10. Below three, mark visual evidence as insufficient, omit the visual score, normalize the remaining weights and show 70% completeness when the other criteria are available. |
 | AC11 | Test missing text scores, scores below each threshold, scores exactly at both thresholds and changed thresholds | Missing text and a score below either minimum exclude the pair. Equality meets the corresponding threshold. Non-default configuration changes eligibility. |
 | AC12 | View ranked match | Score and explanation agree with actual calculation; no private data leaked. |
 | AC13 | Simulate text and visual API failures separately, then retry as the author | The catalogue and search remain available. Text failure blocks recommendations without a current embedding. Visual failure allows matching with remaining evidence. Show the failed status and refresh matches after retry without repeating successful analysis. |
@@ -211,7 +211,7 @@ Use synthetic pairs covering paraphrases, similar-looking unrelated items, incom
 | AC18 | Reuse unchanged inputs, edit text, replace or remove the photo, and edit only the date or location | Unchanged analysis is reused. Text edits invalidate only embeddings. Photo changes invalidate only visual attributes. Removing a photo triggers no visual call. Stale results are ignored. Date and location edits recompute scores without an AI call. |
 | AC19 | Open the deployed app on desktop and mobile | The core journey works over HTTPS using only synthetic data and includes a ranked pair with a computed visual score. |
 | AC20 | Run automated tests and review documentation | Actual test outcomes recorded; known failures and limitations disclosed. |
-| AC21 | Analyze a photo through the multimodal API and compare structured results with matches, differences and unknown values | Store only validated attributes. Visual similarity equals the percentage of matching comparable fields. Invalid responses enter the failed analysis state. |
+| AC21 | Analyze a photo through the multimodal API and compare structured results with matches, differences and unknown values | Store only validated attributes. With at least three comparable fields, visual similarity equals the percentage of matching comparable fields. Invalid responses enter the failed analysis state. |
 
 ## 11. MVP Scope and Delivery
 
@@ -290,7 +290,7 @@ Chaque mission est soumise à l’approbation du porteur du projet avant de comm
 
 - **Objectif et prérequis.** Compléter le moteur MVP avec les quatre critères. M4 et M5 validées et modèle multimodal disponible.
 - **Tâches.** Réutiliser la boucle d’analyse pour extraire les attributs de la photo nettoyée. Valider et mettre en cache le résultat, comparer les champs connus et afficher séparément l’état de l’analyse photo.
-- **Livrables et acceptation.** Une paire avec photos comparables affiche un score visuel, les poids 30/25/35/10 et une complétude de 100 %. Sans visuel exploitable, le moteur renormalise les poids et explique l’absence de ce critère.
+- **Livrables et acceptation.** Avec au moins trois attributs visuels comparables et tous les critères disponibles, une paire affiche les poids 30/25/35/10 et une complétude de 100 %. En dessous de trois attributs comparables, l’interface indique que les éléments visuels sont insuffisants et le moteur renormalise les poids des critères disponibles.
 - **Tests requis.** Attributs égaux, différents et inconnus, validation de la réponse IA, remplacement et retrait de photo, isolation des deux caches, panne visuelle et relance ciblée. Vérifier une extraction réelle sur une photo synthétique.
 
 ### M6.1 — Vérification d’e-mail et récupération de compte · À estimer
