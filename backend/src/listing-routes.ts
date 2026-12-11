@@ -5,6 +5,7 @@ import type { ListingInput, ListingPageQuery, ListingStore } from './listing.js'
 import { ListingError, minimumEventDate, validEventDate } from './listing-service.js';
 import { maxPhotoBytes, PhotoError } from './photo-image.js';
 import type { PhotoService } from './photo-service.js';
+import type { ListingMatching } from './listing-matching.js';
 import { handleRequestError, isQueryTimeout, limitRequests, logRequestFailure } from './security.js';
 
 const editable = new Set(['title', 'description', 'category', 'type', 'zoneId', 'eventDate', 'privateDetails']);
@@ -55,7 +56,8 @@ function listingQuery(query: Record<string, unknown>, own: boolean): ListingPage
   return { page, limit, type: query.type, q };
 }
 
-export function createListingRoutes(store: ListingStore, ready: () => boolean, requireAuth: RequestHandler[], photos?: PhotoService) {
+export function createListingRoutes(store: ListingStore, ready: () => boolean, requireAuth: RequestHandler[],
+  photos?: PhotoService, matching?: ListingMatching) {
   const router = express.Router();
   const json = express.json({ limit: '16kb' });
   const publicReads = limitRequests({ identifier: 'catalogue-network', windowMs: 60_000, limit: 300 });
@@ -104,6 +106,37 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   router.get('/mine', catalogue(true));
   router.get('/mine/:id', detail(true));
   router.get('/:id', publicReads, available, detail(false));
+
+  if (matching) {
+    let activeReads = 0;
+    const reads = limitRequests({ identifier: 'matching-read-account', windowMs: 60_000, limit: 30,
+      keyGenerator: (_request, response) => response.locals.user.id });
+    const retries = limitRequests({ identifier: 'matching-retry-account', windowMs: 60_000, limit: 6,
+      keyGenerator: (_request, response) => response.locals.user.id });
+    router.get<{ id: string }>('/mine/:id/matches', reads, async (request, response) => {
+      if (activeReads >= 4) {
+        response.set('Retry-After', '2').status(503).json({ error: 'Matches temporarily unavailable.' });
+        return;
+      }
+      activeReads++;
+      try {
+        const result = await matching.get(request.params.id, response.locals.user.id);
+        if (result) response.json(result);
+        else response.status(404).json({ error: 'Listing not found.' });
+      } finally {
+        activeReads--;
+      }
+    });
+    router.post<{ id: string }>('/mine/:id/analysis/retry', retries, async (request, response) => {
+      const result = await matching.retry(request.params.id, response.locals.user.id);
+      switch (result) {
+        case 'QUEUED': response.status(202).json({ state: 'PENDING' }); break;
+        case 'NOT_FOUND': response.status(404).json({ error: 'Listing not found.' }); break;
+        case 'CONFLICT': response.status(409).json({ code: 'ANALYSIS_RETRY_UNAVAILABLE', error: 'Analysis cannot be retried.' }); break;
+        case 'UNAVAILABLE': response.status(503).json({ code: 'ANALYSIS_UNAVAILABLE', error: 'Text analysis is unavailable.' }); break;
+      }
+    });
+  }
 
   if (photos) {
     const rawPhoto = express.raw({ type: () => true, limit: maxPhotoBytes, inflate: false });

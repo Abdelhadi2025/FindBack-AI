@@ -166,3 +166,47 @@ Le futur traitement visuel devra enregistrer ses résultats dans une écriture M
 ### Nettoyer un objet orphelin
 
 Vérifier en priorité la file MongoDB `photocleanups` et laisser le service reprendre les suppressions après rétablissement de S3. Pour une intervention manuelle, utiliser une identité opérateur et traiter une clé précise. Mettre les écritures photo en pause pour un inventaire manuel et laisser expirer les baux d’envoi de 15 minutes. Avant une suppression, vérifier dans la base du bon environnement que la clé exacte n’apparaît dans aucune annonce, y compris les annonces clôturées, et qu’aucun envoi en cours ne peut la rattacher. Supprimer uniquement cette clé, vérifier le résultat, puis terminer son entrée de file. Conserver l’entrée si la suppression échoue. Une seconde tentative de suppression de la même clé est sans effet lorsqu’elle a déjà disparu.
+
+## Mission 5 — Embeddings et premier classement
+
+Depuis une annonce active dans **Mes annonces**, ouvrir **Voir les rapprochements**. La page affiche l’état de l’analyse textuelle et jusqu’à cinq annonces de type opposé, avec les scores réellement calculés, les poids effectifs et la complétude. Le lien du résultat ouvre l’annonce publique. Le score indique une similarité et la propriété reste à confirmer.
+
+| API d’auteur | Réponse |
+| --- | --- |
+| `GET /api/listings/mine/:id/matches` | `200` avec `source`, `analysis` et `matches`. L’état peut être `NOT_REQUESTED`, `PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`, `UNAVAILABLE` ou `CLOSED`. Si le quota reporte une analyse `PENDING`, `analysis` inclut `deferredReason: 'QUOTA'` et `nextEligibleAt` en UTC. |
+| `POST /api/listings/mine/:id/analysis/retry` | `202` pour une analyse remise en attente. `409` si elle est en cours, déjà terminée sur l’entrée courante ou si sa limite de relances est atteinte. `503` si le fournisseur est désactivé. |
+
+Les deux routes exigent une session et répondent `404` à un autre compte. Le `POST` exige l’origine de l’application. Ces réponses et celles du catalogue excluent les vecteurs et les détails privés.
+
+### Activer OpenAI
+
+Après autorisation de la dépense, créer une clé API de projet OpenAI et la saisir dans `backend/.env` en local ou comme secret du service sur Render. Définir `AI_EMBEDDINGS_ENABLED=true` et `OPENAI_API_KEY` dans le même environnement, puis redémarrer. Le modèle utilisé est `text-embedding-3-small` en 512 dimensions. Le prix affiché pour l’API standard est de **0,02 USD par million de jetons d’entrée**. Le modèle multilingue et les vecteurs raccourcis conviennent à un premier essai en français. [Modèle et prix OpenAI](https://developers.openai.com/api/docs/models/text-embedding-3-small) · [Guide des embeddings](https://developers.openai.com/api/docs/guides/embeddings)
+
+| Variable facultative | Valeur initiale |
+| --- | --- |
+| `AI_EMBEDDING_CALLS_PER_DAY` | `150` tentatives fournisseur par jour UTC, tous comptes confondus |
+| `AI_EMBEDDING_CALLS_PER_ACCOUNT_PER_DAY` | `30` tentatives par compte et par jour UTC |
+| `MATCH_MIN_TEXT_SCORE` | `50` sur 100 |
+| `MATCH_MIN_OVERALL_SCORE` | `60` sur 100 |
+
+Les nouvelles annonces et les modifications de titre ou de description mettent l’analyse en attente. L’auteur peut lancer l’analyse d’une annonce antérieure à Mission 5 depuis sa page. Le catalogue reste disponible si la clé manque ou si OpenAI est en panne. Seuls le titre et la description publics sont envoyés, après retrait des URL HTTP(S), des adresses e-mail et des suites de chiffres de type téléphone. Ne pas saisir d’informations personnelles dans ces champs. Les données de compte et les détails privés sont exclus de la requête.
+
+MongoDB conserve l’état, le bail de traitement, la version du texte et un compteur de consommation séparé. Le cache expire après 30 jours. Sa clé dépend du texte envoyé et de l’identité d’embedding, qui comprend le modèle, les dimensions et `embeddingPreprocessingVersion`. Toute modification de normalisation, de masquage ou de sérialisation doit avancer cette version. Après ce changement, les anciens vecteurs sont exclus du classement et l’auteur peut demander une nouvelle analyse. Une annonce conserve son vecteur courant après l’expiration du cache partagé. Un changement de texte ou une clôture empêche le rattachement d’un ancien résultat. Un changement de lieu, de date ou de catégorie réutilise le vecteur.
+
+Le worker contrôle la version et le bail avant de réserver une tentative dans MongoDB, puis à nouveau avant l’appel. Si le travail devient obsolète entre les deux contrôles, la réservation reste décomptée. Chaque appel dure au plus huit secondes, avec trois tentatives automatiques par cycle et deux relances manuelles par version. Quand le quota quotidien est atteint, la page indique la première reprise possible après le prochain minuit UTC. Le worker reprend automatiquement selon la file et le quota restant. L’index partiel `active_text_analysis_queue` et les index TTL des caches et compteurs s’ajoutent aux index existants. La disponibilité du catalogue est indépendante de leur initialisation.
+
+Le serveur présélectionne **150 candidats au maximum** après les filtres de type, d’auteur, de statut, d’ordre des dates et d’identité d’embedding. Pour une perte, il prend les découvertes les plus anciennes parmi celles qui suivent la perte. Pour une découverte, il prend les pertes admissibles les plus récentes. L’identifiant départage les dates égales. Cette limite s’applique avant le calcul des scores. Une annonce admissible au-delà de la fenêtre peut être absente même si son score aurait été élevé. Les cinq meilleurs résultats admissibles sont ensuite affichés.
+
+Le texte utilise le cosinus positif, la géographie `100 × exp(−distanceKm/20)` et le temps `100 × exp(−jours/7)`. Avec ces trois critères, les poids effectifs sont `25/70`, `35/70` et `10/70`, pour 70 % de complétude. Les seuils sont appliqués avant l’arrondi. Les égalités de score sont départagées par complétude puis identifiant. Les deux zones les plus éloignées du pilote sont à 0,644 km. Après 14 jours, au seuil textuel de 50, une paire à cette distance obtient encore environ 68,21 au total. Même avec un score temporel nul, elle obtient environ 66,27. Le seuil global de 60 ne filtre donc aucune paire textuellement admissible qui dispose de coordonnées dans ces sept zones, dans la configuration sans visuel. Le serveur exécute un appel fournisseur et au plus quatre lectures de classement simultanées par instance.
+
+### Évaluation reproductible
+
+Compiler le backend avec `npm.cmd --prefix backend run build`. Le banc pilote de référence contient 60 requêtes synthétiques en français, réparties en deux jeux de 30, avec uniquement les sept zones du campus et des écarts de 0 à 14 jours. `backend/evaluation/pilot-freeze.json` fixe les empreintes des jeux et du protocole. Les 108 variantes sont classées sur la validation par F1, puis MRR, rappel, nombre de paramètres modifiés et ordre prévu. Seuls le modèle de référence et le meilleur réglage de validation sont évalués sur le test. Les intervalles bootstrap à 95 % rééchantillonnent les requêtes par présence de correspondance et apparient les deux réglages. Ils décrivent la variabilité au sein de ce corpus synthétique. Le rapport présente les résultats et leurs limites.
+
+- Vérification gratuite des fixtures et des métriques après compilation avec `node --test backend/evaluation/*.test.mjs`.
+- Évaluation OpenAI avec `node --env-file=backend/.env backend/evaluation/run-pilot.mjs --openai`, après approbation du coût. Le script prévoit jusqu’à 240 appels sans relance automatique et affiche les jetons d’entrée déclarés par OpenAI.
+- Évaluation locale avec `node backend/evaluation/run-pilot.mjs --offline <chemin absolu vers transformers.node.mjs>`. Le mode local utilise Transformers.js `3.8.1` et le modèle E5 installé séparément. Les deux modes utilisent le même JSON public prétraité que le serveur. Les dimensions et le comportement du modèle E5 diffèrent de ceux d’OpenAI. [Modèle de comparaison E5](https://huggingface.co/Xenova/multilingual-e5-small)
+
+Les scripts des petits corpus historiques restent disponibles pour reproduire les essais exploratoires. Les variantes du nouveau banc servent à évaluer le classement textuel. Toute modification permanente du score attend l’évaluation hybride avec le visuel.
+
+Le test figé a mesuré un F1 de 44,4 % pour la référence et de 57,9 % pour le réglage choisi en validation. Celui-ci a divisé les faux positifs par deux, manqué deux correspondances et laissé le Top-1 à 20,8 %. Le test compare un réglage combiné à la référence. Il ne valide pas un effet propre du poids géographique. Voir les intervalles, les erreurs et la consommation dans [REPORT.md](REPORT.md#corrections-de-laudit-mission-5--11-décembre-2026).

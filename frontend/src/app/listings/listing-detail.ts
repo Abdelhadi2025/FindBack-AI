@@ -49,6 +49,7 @@ import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
             @if (own) {
               <div class="listing-controls">
                 @if (loaded.listing.status === 'ACTIVE') {
+                  <a class="button primary" [routerLink]="['/mes-annonces', loaded.listing.id, 'rapprochements']">Voir les rapprochements</a>
                   <a class="button secondary" [routerLink]="['/mes-annonces', loaded.listing.id, 'modifier']">Modifier</a>
                 }
                 @if (loaded.listing.status === 'ACTIVE') {

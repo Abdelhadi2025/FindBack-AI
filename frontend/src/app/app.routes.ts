@@ -20,6 +20,8 @@ export const routes: Routes = [
   { path: 'publier', component: ListingForm, canActivate: [requireSession], title: 'Publier | FindBack AI' },
   { path: 'mes-annonces', component: ListingCatalogue, canActivate: [requireSession], data: { own: true }, title: 'Mes annonces | FindBack AI' },
   { path: 'mes-annonces/:id/modifier', component: ListingForm, canActivate: [requireSession], title: 'Modifier l’annonce | FindBack AI' },
+  { path: 'mes-annonces/:id/rapprochements', loadComponent: () => import('./listings/listing-matches').then(module => module.ListingMatchesPage),
+    canActivate: [requireSession], title: 'Rapprochements | FindBack AI' },
   { path: 'mes-annonces/:id', component: ListingDetail, canActivate: [requireSession], data: { own: true }, title: 'Mon annonce | FindBack AI' },
   { path: '**', redirectTo: '' },
 ];

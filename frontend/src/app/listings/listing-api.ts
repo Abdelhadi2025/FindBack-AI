@@ -24,6 +24,24 @@ export interface ListingOption { id: string; label: string }
 export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[]; minimumEventDate: string; photosEnabled?: boolean }
 export interface ListingPage { items: Listing[]; page: number; limit: number; total: number }
 export interface ListingQuery { page: number; type: ListingType | ''; q: string }
+export type TextAnalysisState = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'NOT_REQUESTED' | 'UNAVAILABLE' | 'CLOSED';
+export interface RankedMatch {
+  listing: { id: string; title: string; type: ListingType; zoneLabel: string | null; eventDate: string };
+  score: number;
+  completeness: number;
+  text: number;
+  geography: number | null;
+  time: number;
+  visual: null;
+  distanceKm: number | null;
+  daysElapsed: number;
+  weights: { text: number; geography: number; time: number; visual: 0 };
+}
+export interface ListingMatches {
+  source: { id: string; title: string; type: ListingType };
+  analysis: { state: TextAnalysisState; canRetry: boolean; deferredReason?: 'QUOTA'; nextEligibleAt?: string };
+  matches: RankedMatch[];
+}
 
 @Injectable({ providedIn: 'root' })
 export class ListingApi {
@@ -47,6 +65,14 @@ export class ListingApi {
     const request = this.http.get<{ listing: Listing }>(this.base + (own ? '/mine/' : '/') + encodeURIComponent(id))
       .pipe(map(response => response.listing));
     return own ? this.protected(request) : request;
+  }
+
+  matches(id: string) {
+    return this.protected(this.http.get<ListingMatches>(this.base + '/mine/' + encodeURIComponent(id) + '/matches'));
+  }
+
+  retryAnalysis(id: string) {
+    return this.protected(this.http.post<{ state: 'PENDING' }>(this.base + '/mine/' + encodeURIComponent(id) + '/analysis/retry', {}));
   }
 
   save(input: ListingInput, id?: string, expectedAccount?: string) {

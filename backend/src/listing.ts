@@ -16,6 +16,22 @@ export interface ListingInput {
 
 export interface PhotoReference { key: string; width: number; height: number; bytes: number; sha256?: string }
 export interface PhotoView { width: number; height: number; bytes: number; version: number }
+export const textAnalysisStates = ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'] as const;
+export interface TextAnalysis {
+  state: typeof textAnalysisStates[number];
+  nextAt?: Date;
+  deferredReason?: 'QUOTA';
+  runId?: string;
+  attempts: number;
+  manualRetries: number;
+  model?: string;
+  version?: number;
+  vector?: number[];
+}
+
+export function pendingTextAnalysis(): TextAnalysis {
+  return { state: 'PENDING', nextAt: new Date(), attempts: 0, manualRetries: 0 };
+}
 
 interface ListingRecord extends ListingInput {
   owner: Types.ObjectId;
@@ -23,6 +39,7 @@ interface ListingRecord extends ListingInput {
   textInputVersion: number;
   matchInputVersion: number;
   visualInputVersion: number;
+  textAnalysis?: TextAnalysis;
   photo?: PhotoReference;
   createdAt: Date;
   updatedAt: Date;
@@ -34,6 +51,18 @@ const photoSchema = new Schema<PhotoReference>({
   height: { type: Number, required: true },
   bytes: { type: Number, required: true },
   sha256: { type: String, match: /^[a-f0-9]{64}$/ },
+}, { _id: false });
+
+const textAnalysisSchema = new Schema<TextAnalysis>({
+  state: { type: String, enum: textAnalysisStates, required: true },
+  nextAt: Date,
+  deferredReason: { type: String, enum: ['QUOTA'] },
+  runId: String,
+  attempts: { type: Number, required: true },
+  manualRetries: { type: Number, required: true },
+  model: String,
+  version: Number,
+  vector: { type: [Number], default: undefined },
 }, { _id: false });
 
 const schema = new Schema<ListingRecord>({
@@ -49,6 +78,7 @@ const schema = new Schema<ListingRecord>({
   textInputVersion: { type: Number, default: 0, select: false },
   matchInputVersion: { type: Number, default: 0, select: false },
   visualInputVersion: { type: Number, default: 0, select: false },
+  textAnalysis: { type: textAnalysisSchema, select: false, default: pendingTextAnalysis },
   photo: { type: photoSchema, default: undefined },
 }, { timestamps: true, autoIndex: false, bufferCommands: false });
 

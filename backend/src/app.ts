@@ -5,13 +5,14 @@ import { apiOrigin, handleRequestError, requestCorrelation, securityHeaders } fr
 import { createListingRoutes } from './listing-routes.js';
 import type { ListingStore } from './listing.js';
 import type { PhotoService } from './photo-service.js';
+import type { ListingMatching } from './listing-matching.js';
 
 interface AppOptions {
   origin: string;
   secure: boolean;
   renderProxy?: boolean;
   auth?: Omit<AuthOptions, 'secure'>;
-  listings?: { store: ListingStore; ready: () => boolean; photos?: PhotoService };
+  listings?: { store: ListingStore; ready: () => boolean; photos?: PhotoService; matching?: ListingMatching };
 }
 
 export function createApp(
@@ -42,7 +43,7 @@ export function createApp(
     const requireAuth = authentication?.requireAuth ?? [(_request, response) => {
       response.status(401).json({ error: 'Authentication required.' });
     }] satisfies import('express').RequestHandler[];
-    app.use('/api/listings', createListingRoutes(listings.store, listings.ready, requireAuth, listings.photos));
+    app.use('/api/listings', createListingRoutes(listings.store, listings.ready, requireAuth, listings.photos, listings.matching));
   }
 
   app.use('/api', (_request, response) => {

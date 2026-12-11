@@ -1,5 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose';
-import { Listing, listingView, mongoListingReads, ownerFields, queryDeadlineMs, type ListingInput, type ListingStore,
+import { Listing, listingView, mongoListingReads, ownerFields, pendingTextAnalysis, queryDeadlineMs, type ListingInput, type ListingStore,
   type ListingView, type PhotoReference } from './listing.js';
 import { PhotoCleanup, queuePhotoCleanup } from './photo-cleanup.js';
 import { User } from './user.js';
@@ -142,7 +142,8 @@ export function createListingService(
         if (!changed.length) return listingView(existing, true);
         const textChanged = changed.includes('title') || changed.includes('description');
         const matchChanged = changed.some(key => key !== 'privateDetails');
-        const $set = Object.fromEntries(changed.map(key => [key, input[key]]));
+        const $set = { ...Object.fromEntries(changed.map(key => [key, input[key]])),
+          ...(textChanged ? { textAnalysis: pendingTextAnalysis() } : {}) };
         const $inc = { ...(textChanged && { textInputVersion: 1 }), ...(matchChanged && { matchInputVersion: 1 }) };
         await reserveWrite(owner, session);
         const filter = { ...currentTextInput(id, existing.textInputVersion ?? 0), owner };
