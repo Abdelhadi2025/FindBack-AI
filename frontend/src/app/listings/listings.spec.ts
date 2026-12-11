@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, HttpEventType, HttpResponse, provideHttpClient, type HttpEvent } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -11,6 +11,7 @@ import { ListingCatalogue } from './listing-catalogue';
 import { parisToday, validEventDate } from './listing-calendar';
 import { ListingDetail } from './listing-detail';
 import { ListingForm } from './listing-form';
+import { ListingPhoto } from './listing-photo';
 
 const item: Listing = {
   id: '000000000000000000000001', title: 'Trousseau de clés', description: 'Un porte-clés violet',
@@ -19,6 +20,7 @@ const item: Listing = {
 };
 const options = {
   minimumEventDate: '2020-01-01',
+  photosEnabled: true,
   zones: [{ id: 'LUCIOLES', label: 'Site des Lucioles' }],
   categories: [{ id: 'KEYS', label: 'Clés et badges' }],
 };
@@ -28,6 +30,7 @@ function setup() {
   const api = {
     notice, takeNotice: () => { const message = notice(); notice.set(''); return message; },
     options: of(options), get: vi.fn(() => of(item)), save: vi.fn(() => of(item)),
+    uploadPhoto: vi.fn<Pick<ListingApi, 'uploadPhoto'>['uploadPhoto']>(),
     list: vi.fn((query: ListingQuery) => of({ items: [item], page: query.page, limit: 1, total: 2 })),
   };
   TestBed.configureTestingModule({
@@ -82,6 +85,120 @@ it('shows type and French zone labels, applies catalogue filters and advances a 
   expect(document.activeElement).toBe(results);
   expect(results?.getAttribute('aria-busy')).toBe('false');
   expect(TestBed.inject(Router).url).toBe('/annonces?q=clefs&type=LOST&page=2');
+});
+
+it('renders public and owner image sources without exposing storage keys and falls back on load failure', async () => {
+  const api = setup();
+  const photographed = { ...item, photo: { width: 40, height: 24, bytes: 120, version: 3 } };
+  api.list.mockReturnValue(of({ items: [photographed], page: 1, limit: 12, total: 1 }));
+  api.get.mockReturnValue(of(photographed));
+  const harness = await RouterTestingHarness.create('/annonces');
+  await harness.fixture.whenStable();
+  const card = harness.routeNativeElement?.querySelector('.listing-card img');
+  expect(card?.getAttribute('src')).toBe(`/api/listings/${item.id}/photo?v=3`);
+  expect(card?.getAttribute('alt')).toContain(item.title);
+  await harness.navigateByUrl('/mes-annonces/' + item.id);
+  await harness.fixture.whenStable();
+  const image = () => harness.routeNativeElement?.querySelector('.listing-detail img');
+  const url = `/api/listings/mine/${item.id}/photo?v=3`;
+  expect(image()?.getAttribute('src')).toBe(url);
+  vi.useFakeTimers();
+  try {
+    image()?.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(500);
+    harness.detectChanges();
+    expect(image()?.getAttribute('src')).toBe(`${url}&retry=1`);
+    image()?.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(1500);
+    harness.detectChanges();
+    expect(image()?.getAttribute('src')).toBe(`${url}&retry=2`);
+    image()?.dispatchEvent(new Event('error'));
+    vi.advanceTimersByTime(5000);
+    harness.detectChanges();
+    expect(image()).toBeNull();
+    expect(harness.routeNativeElement?.textContent).toContain('Photo indisponible');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('cancels stale photo retries when the source changes and does not retry local previews', () => {
+  vi.useFakeTimers();
+  try {
+    const fixture = TestBed.createComponent(ListingPhoto);
+    const image = () => fixture.nativeElement.querySelector('img') as HTMLImageElement | null;
+    fixture.componentRef.setInput('source', '/api/listings/old/photo?v=1');
+    fixture.detectChanges();
+    image()!.dispatchEvent(new Event('error'));
+    fixture.componentRef.setInput('source', 'blob:http://localhost/preview');
+    fixture.detectChanges();
+    vi.advanceTimersByTime(2000);
+    fixture.detectChanges();
+    expect(image()?.getAttribute('src')).toBe('blob:http://localhost/preview');
+    image()!.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(image()).toBeNull();
+    fixture.componentRef.setInput('source', '/api/listings/new/photo?v=2');
+    fixture.detectChanges();
+    expect(image()?.getAttribute('src')).toBe('/api/listings/new/photo?v=2');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('previews a dropped photo, reports progress, and retries a failed upload without duplicating the listing', async () => {
+  const api = setup();
+  const created = { ...item, privateDetails: '' };
+  api.save.mockReturnValue(of(created));
+  const uploading = new Subject<HttpEvent<{ listing: Listing }>>();
+  api.uploadPhoto.mockReturnValueOnce(uploading).mockReturnValueOnce(of(new HttpResponse({ body: { listing: created } })));
+  const create = vi.fn(() => 'blob:http://localhost/findback-photo');
+  const revoke = vi.fn();
+  const NativeUrl = URL;
+  vi.stubGlobal('URL', class extends NativeUrl {
+    static override createObjectURL = create;
+    static override revokeObjectURL = revoke;
+  });
+  try {
+    const harness = await RouterTestingHarness.create('/publier');
+    await harness.fixture.whenStable();
+    const page = harness.routeNativeElement!;
+    const drop = (file: File) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } });
+      page.querySelector('.photo-drop')!.dispatchEvent(event);
+      harness.detectChanges();
+    };
+    drop(new File(['fake'], 'invalid.svg', { type: 'image/svg+xml' }));
+    expect(page.querySelector('#listing-photo-error')?.getAttribute('role')).toBe('alert');
+    const file = new File(['image'], 'listing.png', { type: 'image/png' });
+    drop(file);
+    expect(create).toHaveBeenCalledWith(file);
+    expect(page.querySelector('.listing-photo-preview img')?.getAttribute('src')).toContain('blob:');
+
+    setValue(page, 'listing-title', item.title);
+    setValue(page, 'listing-description', item.description);
+    setValue(page, 'listing-date', item.eventDate);
+    setValue(page, 'listing-zone', item.zoneId);
+    setValue(page, 'listing-category', item.category);
+    const submit = () => page.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    submit();
+    uploading.next({ type: HttpEventType.UploadProgress, loaded: 2, total: 4 });
+    harness.detectChanges();
+    expect(page.querySelector('progress')?.value).toBe(50);
+    uploading.error(new HttpErrorResponse({ status: 503, error: { code: 'PHOTO_STORAGE_UNAVAILABLE' } }));
+    harness.detectChanges();
+    expect(page.querySelector('.feedback.error')?.textContent).toContain('stockage des photos');
+    expect(page.querySelector<HTMLInputElement>('#listing-title')?.value).toBe(item.title);
+    expect(page.querySelector('.listing-photo-preview img')).toBeTruthy();
+    submit();
+    await harness.fixture.whenStable();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    expect(api.uploadPhoto).toHaveBeenCalledTimes(2);
+    expect(revoke).toHaveBeenCalledWith('blob:http://localhost/findback-photo');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('restores URL-driven search, filter and pagination on direct access and subsequent navigation', async () => {

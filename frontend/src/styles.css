@@ -254,11 +254,13 @@ fb-icon svg { width: 100%; height: 100%; }
 .listing-grid > fb-listing-card { display: block; min-width: 0; }
 .listing-card { height: 100%; min-width: 0; overflow: hidden; }
 .listing-illustration {
+  position: relative; overflow: hidden;
   width: 100%;
   display: grid; align-content: center; justify-items: center; gap: .35rem; aspect-ratio: 4 / 3;
   color: var(--lavender); background: radial-gradient(ellipse at 50% 65%, var(--deep-violet), var(--navy));
   border-bottom: 1px solid var(--line); font-size: .76rem;
 }
+.listing-illustration img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .listing-illustration fb-icon { width: 2.1rem; height: 2.1rem; }
 .listing-card-content, .listing-detail-body, .listing-feedback, .listing-form { padding: clamp(1rem, 3vw, 1.65rem); }
 .listing-tags, .listing-controls, .listing-pagination, .listing-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
@@ -285,6 +287,13 @@ fb-icon svg { width: 100%; height: 100%; }
 .listing-form-grid, .listing-detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .listing-detail { overflow: hidden; }
 .listing-detail .listing-illustration { aspect-ratio: auto; min-height: 9rem; }
+.listing-detail .listing-illustration:has(img) { aspect-ratio: 4 / 3; }
+.listing-photo-input { min-width: 0; }
+.listing-photo-preview { max-width: 20rem; margin-block: .6rem; border: 1px solid var(--line); border-radius: var(--r-control); }
+.photo-drop { min-width: 0; padding: .8rem; border: 1px dashed var(--field-line); border-radius: var(--r-control); }
+.photo-drop.dragging, .photo-drop:focus-within { border-color: var(--lavender); background: var(--violet-wash); }
+.photo-drop input::file-selector-button { margin-inline-end: .55rem; padding: .35rem .65rem; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface-strong); color: var(--ink); font: inherit; }
+.listing-form progress { width: 100%; accent-color: var(--lavender); }
 .listing-detail-meta { margin: 1.2rem 0; padding-block: .9rem; border-block: 1px solid var(--line); }
 .listing-detail-meta dt { color: var(--muted); font-size: .78rem; }
 .listing-detail-meta dd { margin: 0; overflow-wrap: anywhere; }
@@ -301,6 +310,7 @@ fb-icon svg { width: 100%; height: 100%; }
   .listing-page-head { flex-direction: column; }
   .listing-grid { grid-template-columns: 1fr; }
   .listing-illustration { max-height: 11rem; }
+  .listing-illustration:has(img) { max-height: none; }
 }
 @media (max-width: 34rem) {
   .listing-form-grid, .listing-detail-meta { grid-template-columns: 1fr; }

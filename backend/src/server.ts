@@ -5,6 +5,10 @@ import { readConfig, readListingLimits } from './config.js';
 import { mongoUsers, User } from './user.js';
 import { Listing } from './listing.js';
 import { createListingService } from './listing-service.js';
+import { PhotoCleanup } from './photo-cleanup.js';
+import { createPhotoReadiness } from './photo-readiness.js';
+import { collectUnusedPhotos, createPhotoService } from './photo-service.js';
+import { createS3PhotoStorage, readPhotoStorageConfig } from './s3-photo-storage.js';
 
 const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
 const angularDirectory = fileURLToPath(
@@ -13,6 +17,43 @@ const angularDirectory = fileURLToPath(
 const retryIntervalMs = 10_000;
 let authIndexesReady = false;
 let listingIndexesReady = false;
+let photoIndexesReady = false;
+
+function configuredPhotoStorage() {
+  try {
+    const config = readPhotoStorageConfig(process.env);
+    return config && createS3PhotoStorage(config);
+  } catch {
+    console.error('Photo storage configuration is incomplete.');
+    return undefined;
+  }
+}
+
+const photoStorage = configuredPhotoStorage();
+const photoReadiness = photoStorage && createPhotoReadiness(() => photoStorage.verifyPrivateBucket());
+
+async function refreshPhotoBucket() {
+  if (!photoReadiness) return;
+  const result = await photoReadiness.refresh();
+  if (result === 'unsafe') console.error('Photo storage disabled because its bucket could not be trusted.');
+  if (result === 'transient') console.error('Photo bucket verification will retry.');
+  setTimeout(() => void refreshPhotoBucket(), result === 'ready' ? 60_000 : 10_000).unref();
+}
+
+async function maintainPhotoCleanup() {
+  if (!photoStorage) return;
+  try {
+    if (!photoIndexesReady) {
+      await PhotoCleanup.createIndexes();
+      photoIndexesReady = true;
+    }
+    if (photoReadiness?.canRead() && await collectUnusedPhotos(photoStorage)) console.error('Photo cleanup will retry.');
+  } catch {
+    console.error('Photo cleanup check failed and will retry.');
+  } finally {
+    setTimeout(() => void maintainPhotoCleanup(), 30_000).unref();
+  }
+}
 
 async function prepareListingIndexes() {
   try {
@@ -40,6 +81,8 @@ async function connectToDatabase(uri: string) {
     console.info('MongoDB connected.');
     if (secret) void prepareAuthIndexes();
     void prepareListingIndexes();
+    void refreshPhotoBucket();
+    void maintainPhotoCleanup();
   } catch {
     console.error('MongoDB connection failed. Retrying in 10 seconds.');
     setTimeout(() => void connectToDatabase(uri), retryIntervalMs);
@@ -58,7 +101,12 @@ const auth = secret ? {
   users: mongoUsers,
   ready: () => databaseReady() && authIndexesReady,
 } : undefined;
-const listings = { store: createListingService(readListingLimits(process.env)), ready: () => databaseReady() && listingIndexesReady };
+const store = createListingService(readListingLimits(process.env));
+const photos = createPhotoService(store, photoStorage, {
+  canRead: () => photoReadiness?.canRead() === true,
+  canUpload: () => photoIndexesReady && photoReadiness?.canUpload() === true,
+});
+const listings = { store, photos, ready: () => databaseReady() && listingIndexesReady };
 const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth, listings });
 app.listen(port, '0.0.0.0', () => {
   console.info(`FindBack AI listening on port ${port}.`);

@@ -1,7 +1,10 @@
 import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
+import { pipeline } from 'node:stream/promises';
 import { campusZones, listingCategories, listingTypes, publicListingOptions, type ListingType } from './listing-options.js';
 import type { ListingInput, ListingPageQuery, ListingStore } from './listing.js';
 import { ListingError, minimumEventDate, validEventDate } from './listing-service.js';
+import { maxPhotoBytes, PhotoError } from './photo-image.js';
+import type { PhotoService } from './photo-service.js';
 import { handleRequestError, isQueryTimeout, limitRequests, logRequestFailure } from './security.js';
 
 const editable = new Set(['title', 'description', 'category', 'type', 'zoneId', 'eventDate', 'privateDetails']);
@@ -52,7 +55,7 @@ function listingQuery(query: Record<string, unknown>, own: boolean): ListingPage
   return { page, limit, type: query.type, q };
 }
 
-export function createListingRoutes(store: ListingStore, ready: () => boolean, requireAuth: RequestHandler[]) {
+export function createListingRoutes(store: ListingStore, ready: () => boolean, requireAuth: RequestHandler[], photos?: PhotoService) {
   const router = express.Router();
   const json = express.json({ limit: '16kb' });
   const publicReads = limitRequests({ identifier: 'catalogue-network', windowMs: 60_000, limit: 300 });
@@ -69,7 +72,9 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
     if (objectId.test(id)) next();
     else response.status(400).json({ error: 'Invalid listing ID.' });
   });
-  router.get('/options', (_request, response) => { response.json({ ...publicListingOptions, minimumEventDate }); });
+  router.get('/options', (_request, response) => {
+    response.json({ ...publicListingOptions, minimumEventDate, photosEnabled: photos?.canUpload() ?? false });
+  });
 
   const matchDraftAccount: RequestHandler = (request, response, next) => {
     const expected = request.get('X-Expected-Account');
@@ -99,6 +104,72 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   router.get('/mine', catalogue(true));
   router.get('/mine/:id', detail(true));
   router.get('/:id', publicReads, available, detail(false));
+
+  if (photos) {
+    const rawPhoto = express.raw({ type: () => true, limit: maxPhotoBytes, inflate: false });
+    let activeUploads = 0;
+    const reads = limitRequests({ identifier: 'photo-read-network', windowMs: 60_000, limit: 1200 });
+    const uploads = limitRequests({ identifier: 'photo-upload-network', windowMs: 60_000, limit: 90 });
+    const accountUploads = limitRequests({
+      identifier: 'photo-upload-account', windowMs: 60_000, limit: 8,
+      keyGenerator: (_request, response) => response.locals.user.id,
+    });
+    const uploadAvailable: RequestHandler = (_request, _response, next) => {
+      next(photos.canUpload() ? undefined : new PhotoError('PHOTO_STORAGE_UNAVAILABLE'));
+    };
+    const readPhoto = (own: boolean): RequestHandler<{ id: string }> => async (request, response) => {
+      const photo = await photos.reference(request.params.id, own ? response.locals.user.id : undefined);
+      if (!photo) {
+        response.status(404).json({ error: 'Photo not found.' });
+        return;
+      }
+      const stream = await photos.open(photo.key, photo.bytes);
+      response.set({
+        'Content-Type': 'image/webp', 'Content-Length': String(photo.bytes),
+        'Cross-Origin-Resource-Policy': 'same-origin',
+      });
+      if (request.method === 'HEAD') {
+        stream.destroy();
+        response.end();
+      } else {
+        await pipeline(stream, response, { signal: AbortSignal.timeout(20_000) });
+      }
+    };
+    router.get('/mine/:id/photo', reads, readPhoto(true));
+    router.get('/:id/photo', reads, available, readPhoto(false));
+    router.put('/:id/photo', uploads, requireAuth, matchDraftAccount, available, uploadAvailable, accountUploads,
+      async (request: Request<{ id: string }>, response: Response) => {
+        if (activeUploads >= 1) throw new PhotoError('PHOTO_BUSY');
+        const owner = response.locals.user.id;
+        const id = request.params.id;
+        activeUploads++;
+        try {
+          const version = await photos.prepare(id, owner);
+          if (version === null) {
+            response.status(404).json({ error: 'Listing not found.' });
+            return;
+          }
+          const deadline = setTimeout(() => request.destroy(), 45_000);
+          try {
+            await new Promise<void>((resolve, reject) => rawPhoto(request, response, error => error ? reject(error) : resolve()));
+          } finally {
+            clearTimeout(deadline);
+          }
+          if (!Buffer.isBuffer(request.body)) throw new PhotoError('PHOTO_FORMAT');
+          const listing = await photos.upload(id, owner, request.body, version);
+          if (listing) response.json({ listing });
+          else response.status(404).json({ error: 'Listing not found.' });
+        } finally {
+          activeUploads--;
+        }
+      });
+    router.delete('/:id/photo', requireAuth, matchDraftAccount, available,
+      async (request: Request<{ id: string }>, response: Response) => {
+        const listing = await photos.remove(request.params.id, response.locals.user.id);
+        if (listing) response.json({ listing });
+        else response.status(404).json({ error: 'Listing not found.' });
+      });
+  }
 
   router.post('/', requireAuth, matchDraftAccount, available, json, async (request: Request, response: Response) => {
     const input = listingInput(request.body);
@@ -130,6 +201,12 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
   });
 
   const handleError: ErrorRequestHandler = (error, request, response, next) => {
+    if (error instanceof PhotoError) {
+      if (error.code === 'PHOTO_BUSY') response.set('Retry-After', '2');
+      if (error.code === 'PHOTO_STORAGE_UNAVAILABLE') logRequestFailure(request, response, 'request_failed', 503, error);
+      response.status(error.status).json({ error: error.message, code: error.code });
+      return;
+    }
     if (error instanceof ListingError) {
       if (error.retryAfter !== undefined) response.set('Retry-After', String(error.retryAfter));
       response.status(error.status).json({ error: error.message, code: error.code });

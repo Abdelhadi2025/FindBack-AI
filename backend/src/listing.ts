@@ -14,14 +14,27 @@ export interface ListingInput {
   privateDetails: string;
 }
 
+export interface PhotoReference { key: string; width: number; height: number; bytes: number; sha256?: string }
+export interface PhotoView { width: number; height: number; bytes: number; version: number }
+
 interface ListingRecord extends ListingInput {
   owner: Types.ObjectId;
   status: ListingStatus;
   textInputVersion: number;
   matchInputVersion: number;
+  visualInputVersion: number;
+  photo?: PhotoReference;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const photoSchema = new Schema<PhotoReference>({
+  key: { type: String, required: true },
+  width: { type: Number, required: true },
+  height: { type: Number, required: true },
+  bytes: { type: Number, required: true },
+  sha256: { type: String, match: /^[a-f0-9]{64}$/ },
+}, { _id: false });
 
 const schema = new Schema<ListingRecord>({
   title: { type: String, required: true, trim: true, maxlength: 120 },
@@ -35,6 +48,8 @@ const schema = new Schema<ListingRecord>({
   status: { type: String, enum: listingStatuses, required: true, default: 'ACTIVE' },
   textInputVersion: { type: Number, default: 0, select: false },
   matchInputVersion: { type: Number, default: 0, select: false },
+  visualInputVersion: { type: Number, default: 0, select: false },
+  photo: { type: photoSchema, default: undefined },
 }, { timestamps: true, autoIndex: false, bufferCommands: false });
 
 schema.index({ status: 1, createdAt: -1, _id: -1 });
@@ -54,6 +69,7 @@ export interface ListingView extends Omit<ListingInput, 'privateDetails'> {
   createdAt: Date;
   updatedAt: Date;
   privateDetails?: string;
+  photo?: PhotoView;
 }
 
 export interface ListingPageQuery { page: number; limit: number; type?: ListingType; q?: string }
@@ -68,7 +84,7 @@ export interface ListingStore {
   remove(id: string, owner: string): Promise<boolean>;
 }
 
-const publicFields = 'title description category type zoneId eventDate status createdAt updatedAt';
+const publicFields = 'title description category type zoneId eventDate status createdAt updatedAt photo.width photo.height photo.bytes visualInputVersion';
 export const ownerFields = publicFields + ' privateDetails';
 export const queryDeadlineMs = 2_000;
 
@@ -77,9 +93,11 @@ export function listingView(row: Omit<ListingRecord, 'owner' | 'privateDetails' 
   privateDetails?: string;
 }, own = false): ListingView {
   const { _id, title, description, category, type, zoneId, eventDate, status, createdAt, updatedAt } = row;
+  const photo = row.photo && { width: row.photo.width, height: row.photo.height, bytes: row.photo.bytes, version: row.visualInputVersion ?? 0 };
   return {
     id: _id.toHexString(), title, description, category, type, zoneId, eventDate, status, createdAt, updatedAt,
     ...(own ? { privateDetails: row.privateDetails ?? '' } : {}),
+    ...(photo ? { photo } : {}),
   };
 }
 

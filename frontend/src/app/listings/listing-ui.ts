@@ -1,7 +1,8 @@
 import { Component, computed, input, Pipe, type PipeTransform } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Icon } from '../ui';
-import { listingLabel, type Listing, type ListingOptions, type ListingType } from './listing-api';
+import { listingLabel, listingPhotoUrl, type Listing, type ListingOptions, type ListingType } from './listing-api';
+import { ListingPhoto } from './listing-photo';
 
 @Pipe({ name: 'calendarDate' })
 export class CalendarDate implements PipeTransform {
@@ -25,13 +26,10 @@ export class ListingTypeBadge {
 
 @Component({
   selector: 'fb-listing-card',
-  imports: [CalendarDate, RouterLink, Icon, ListingTypeBadge],
+  imports: [CalendarDate, RouterLink, Icon, ListingTypeBadge, ListingPhoto],
   template: `
     <article class="panel listing-card">
-      <div class="listing-illustration">
-        <fb-icon name="case" />
-        <span>Sans photo</span>
-      </div>
+      <fb-listing-photo [source]="photo()" [alt]="'Photo de l’objet : ' + listing().title" />
       <div class="listing-card-content">
         <div class="listing-tags">
           <fb-listing-type [type]="listing().type" />
@@ -52,6 +50,7 @@ export class ListingCard {
   readonly options = input.required<ListingOptions>();
   readonly own = input(false);
   protected readonly zone = computed(() => listingLabel(this.options().zones, this.listing().zoneId));
+  protected readonly photo = computed(() => listingPhotoUrl(this.listing(), this.own()));
 }
 
 @Component({

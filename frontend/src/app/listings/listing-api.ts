@@ -18,9 +18,10 @@ export interface Listing extends ListingInput {
   status: 'ACTIVE' | 'CLOSED';
   createdAt: string;
   updatedAt: string;
+  photo?: { width: number; height: number; bytes: number; version: number };
 }
 export interface ListingOption { id: string; label: string }
-export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[]; minimumEventDate: string }
+export interface ListingOptions { zones: ListingOption[]; categories: ListingOption[]; minimumEventDate: string; photosEnabled?: boolean }
 export interface ListingPage { items: Listing[]; page: number; limit: number; total: number }
 export interface ListingQuery { page: number; type: ListingType | ''; q: string }
 
@@ -61,6 +62,20 @@ export class ListingApi {
       .pipe(map(response => response.listing)));
   }
 
+  uploadPhoto(id: string, file: File, expectedAccount?: string) {
+    const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' };
+    if (expectedAccount) headers['X-Expected-Account'] = expectedAccount;
+    return this.protected(this.http.put<{ listing: Listing }>(listingPhotoPath(id), file, {
+      headers, observe: 'events', reportProgress: true,
+    }));
+  }
+
+  removePhoto(id: string, expectedAccount?: string) {
+    const options = expectedAccount ? { headers: { 'X-Expected-Account': expectedAccount } } : {};
+    return this.protected(this.http.delete<{ listing: Listing }>(listingPhotoPath(id), options)
+      .pipe(map(response => response.listing)));
+  }
+
   remove(id: string) {
     return this.protected(this.http.delete<void>(this.base + '/' + encodeURIComponent(id)));
   }
@@ -79,8 +94,35 @@ export class ListingApi {
   }
 }
 
+function listingPhotoPath(id: string, own = false) {
+  return '/api/listings/' + (own ? 'mine/' : '') + encodeURIComponent(id) + '/photo';
+}
+
+export function listingPhotoUrl(listing: Listing | null | undefined, own = false) {
+  return listing?.photo ? listingPhotoPath(listing.id, own) + '?v=' + listing.photo.version : null;
+}
+
 export function listingLabel(options: ListingOption[], id: string) {
   return options.find(option => option.id === id)?.label ?? 'Non renseigné';
+}
+
+export function photoErrorMessage(error: unknown) {
+  if (!(error instanceof HttpErrorResponse)) return 'La photo n’a pas été enregistrée. Réessayez.';
+  switch (error.error?.code) {
+    case 'PHOTO_FORMAT': return 'Choisissez une image JPEG, PNG ou WebP.';
+    case 'PHOTO_DIMENSIONS': return 'Choisissez une photo de 6 000 pixels maximum par côté et de 20 mégapixels maximum.';
+    case 'PHOTO_BIT_DEPTH': return 'Choisissez une image avec une profondeur de couleur de 8 bits par canal.';
+    case 'PHOTO_MEMORY': return 'La photo est trop grande après décodage. Réduisez ses dimensions et réessayez.';
+    case 'PHOTO_BUSY': return 'Une photo est déjà en cours de traitement. Réessayez dans un instant.';
+    case 'PHOTO_INVALID': return 'La photo est illisible ou animée. Choisissez une image fixe.';
+    case 'PHOTO_CHANGED': return 'La photo a changé pendant l’envoi. Vous pouvez réessayer ou consulter l’annonce.';
+    case 'PHOTO_STORAGE_UNAVAILABLE': return 'Le stockage des photos est momentanément indisponible. Réessayez.';
+    case 'PHOTO_SIZE': return 'La photo ne doit pas dépasser 5 Mio.';
+  }
+  if (error.status === 413) return 'La photo ne doit pas dépasser 5 Mio.';
+  if (error.status === 429 && !error.error?.code) return 'Trop de tentatives d’envoi. Réessayez dans un instant.';
+  if ([401, 403, 404, 409, 429].includes(error.status)) return listingError(error);
+  return 'La photo n’a pas été enregistrée. Réessayez.';
 }
 
 export function listingError(error: unknown) {

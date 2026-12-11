@@ -111,3 +111,58 @@ Le démarrage ajoute les index manquants, notamment `{ owner: 1, status: 1 }` po
 L’index texte actuel filtre sur `status`, indexe `title` et `description` avec des poids de 3 et 1, et utilise le français. Ce déploiement conserve sa définition. MongoDB autorise un seul index texte par collection. Pour le modifier, relever sa définition complète, tester le remplacement et le retour arrière sur un jeu de données isolé, puis prévoir une fenêtre de maintenance pendant laquelle la recherche texte est indisponible. Retirer et recréer uniquement cet index, vérifier son plan et des recherches représentatives, et restaurer l’ancienne définition si la validation échoue. [Restrictions des index texte](https://www.mongodb.com/docs/manual/core/indexes/index-types/index-text/text-index-restrictions/)
 
 `listing-service.ts` concentre les mutations et leurs transactions. Les versions internes absentes sont traitées comme zéro. Le texte change `textInputVersion`. Un changement de texte, de catégorie, de date ou de zone change `matchInputVersion`. Un résultat de texte devra être enregistré dans une écriture conditionnelle sur la version attendue et l’état actif. Les futurs traitements d’image et de contact se rattachent aux opérations de remplacement, clôture ou suppression dans cette couche. Les annulations transactionnelles devront partager la session MongoDB, et le nettoyage du stockage externe devra passer par une tâche durable et rejouable après validation de la transaction.
+
+## Mission 4 — Photos persistantes
+
+L’éditeur accepte une image JPEG, PNG ou WebP fixe de **5 Mio** maximum, de **6 000 pixels** par côté et de **20 mégapixels** au décodage. Express limite le tampon de pixels estimé à **48 Mio** en prévoyant quatre canaux de travail, refuse les profondeurs non prises en charge avant le décodage et admet un seul envoi photo à la fois par instance. Sharp utilise un seul fil de traitement par image et son cache est désactivé. Express applique l’orientation, redimensionne dans un cadre de 1 600 pixels et réencode en WebP sans EXIF, GPS, XMP ni profil ICC. Seul le fichier réencodé est transmis à S3. MongoDB conserve sa référence, ses dimensions et l’empreinte SHA-256 de ses octets. Les réponses publiques contiennent uniquement les dimensions, le nombre d’octets et la version de photo.
+
+| Route | Accès et résultat |
+|---|---|
+| `PUT /api/listings/:id/photo` | Auteur, annonce active. Corps binaire d’une seule image. Renvoie `200` et l’annonce mise à jour, ou `503` avec `PHOTO_BUSY` et `Retry-After` si un envoi est déjà en cours. |
+| `DELETE /api/listings/:id/photo` | Auteur, annonce active. Retrait idempotent, renvoie `200` et l’annonce mise à jour. |
+| `GET /api/listings/:id/photo` | Photo d’une annonce active, servie sur la même origine. Une annonce clôturée ou une photo absente renvoie `404`. |
+| `GET /api/listings/mine/:id/photo` | Auteur connecté, y compris pour ses annonces clôturées. |
+
+Le navigateur affiche l’aperçu local avant l’enregistrement. La première publication avec photo valide le texte, puis l’image. Ce sont deux écritures distinctes. Si la photo échoue, l’annonce textuelle existe et le formulaire permet de réessayer la photo sans créer de doublon. Une mutation d’image réussie consomme une écriture, incrémente les versions visuelle et de rapprochement, et conserve la version texte. Deux remplacements qui partent de la même version ne peuvent pas réussir tous les deux. Une annonce clôturée garde sa photo dans l’espace de son auteur. La suppression de l’annonce retire immédiatement l’accès à l’image.
+
+Express marque chaque objet en attente dans MongoDB avant l’envoi à S3. La transaction qui rattache la photo retire cette entrée et programme le nettoyage de l’ancienne photo. Les objets jamais associés deviennent nettoyables après 15 minutes. Un échec de suppression reste enregistré pour une nouvelle tentative. Les images sont servies avec `Cache-Control: no-store`; la CSP n’autorise `blob:` que pour `img-src`. Les contrôles d’origine, les quotas et la validation de session s’appliquent aux mutations.
+
+La configuration du bucket est revérifiée chaque minute, ou après dix secondes en cas d’échec. Après un incident transitoire, les envois restent possibles jusqu’à cinq minutes après le dernier contrôle réussi. Les lectures autorisées continuent à utiliser les requêtes S3 signées. Une configuration dangereuse confirmée désactive lecture et envoi jusqu’à un nouveau contrôle réussi. Une erreur de nettoyage reste indépendante de cette disponibilité. L’interface effectue au plus deux nouvelles lectures d’une photo distante en échec.
+
+Le futur traitement visuel devra enregistrer ses résultats dans une écriture MongoDB conditionnée par `currentVisualInput(id, version)`. Ce filtre exige une photo présente, une annonce active et la version utilisée au lancement. Les photos enregistrées avant l’ajout de SHA-256 restent lisibles. Leur empreinte est renseignée après un remplacement.
+
+### Configurer le stockage privé
+
+1. Utiliser un bucket **S3 General purpose** dédié à l’environnement, dans une région AWS choisie. Activer les quatre options **Block all public access**, sélectionner **Bucket owner enforced** et le chiffrement par défaut **SSE-S3**. Garder la version des objets désactivée sur un bucket qui n’a jamais été versionné. N’ajouter ni règle d’expiration aux photos actives ni accès public ou distribution directe. Le serveur vérifie le blocage public, la propriété et le versionnement avant d’activer l’envoi. [Blocage de l’accès public](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html) · [Propriété et ACL](https://docs.aws.amazon.com/AmazonS3/latest/userguide/about-object-ownership.html)
+2. Associer à une identité AWS dédiée la politique ci-dessous en remplaçant `BUCKET_NAME`. Remplacer les autorisations S3 plus larges de cette identité, y compris les autorisations héritées. Le serveur requiert trois lectures de configuration et trois opérations objet sur le seul préfixe des photos. `s3:ListBucket` et `s3:GetEncryptionConfiguration` sont réservés aux contrôles opérateur si nécessaire. Avec cette politique, S3 peut répondre `403` pour une clé absente. Express traite ce résultat ambigu comme une indisponibilité, et renvoie `404` lorsqu’il reçoit `NoSuchKey`. [Actions S3 dans IAM](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html) · [Lecture d’un objet](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketPublicAccessBlock", "s3:GetBucketOwnershipControls", "s3:GetBucketVersioning"],
+      "Resource": "arn:aws:s3:::BUCKET_NAME"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::BUCKET_NAME/findback/listing-photos/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::BUCKET_NAME/findback/listing-photos/*",
+      "Condition": { "StringEquals": { "s3:x-amz-server-side-encryption": "AES256" } }
+    }
+  ]
+}
+```
+
+3. Renseigner `S3_BUCKET` avec le nom du bucket, `S3_BUCKET_OWNER` avec l’identifiant AWS à 12 chiffres du propriétaire et `AWS_REGION` avec sa région. En local, configurer `backend/.env`, ignoré par Git, et utiliser un profil AWS (`AWS_PROFILE`) ou un fournisseur d’identifiants valide. Sur Render, définir les variables dans **Environment**. Si l’identité dédiée utilise des clés, saisir `AWS_ACCESS_KEY_ID` et `AWS_SECRET_ACCESS_KEY` dans les secrets du service, et `AWS_SESSION_TOKEN` pour les identifiants temporaires qui en requièrent un. Le SDK résout ces identifiants côté serveur. [Chaîne de fournisseurs AWS SDK](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/setting-credentials-node.html)
+4. Redémarrer avec `npm.cmd --prefix backend start`, vérifier `photosEnabled: true` sur `/api/listings/options` et publier une photo synthétique. Vérifier la lecture après redémarrage, l’absence d’accès direct anonyme, le nettoyage après remplacement ou suppression et la santé du catalogue. Tant que le bucket reste indisponible, la publication textuelle fonctionne et l’éditeur signale l’indisponibilité des envois. Le disque Render ne reçoit aucun fichier photo.
+
+### Nettoyer un objet orphelin
+
+Vérifier en priorité la file MongoDB `photocleanups` et laisser le service reprendre les suppressions après rétablissement de S3. Pour une intervention manuelle, utiliser une identité opérateur et traiter une clé précise. Mettre les écritures photo en pause pour un inventaire manuel et laisser expirer les baux d’envoi de 15 minutes. Avant une suppression, vérifier dans la base du bon environnement que la clé exacte n’apparaît dans aucune annonce, y compris les annonces clôturées, et qu’aucun envoi en cours ne peut la rattacher. Supprimer uniquement cette clé, vérifier le résultat, puis terminer son entrée de file. Conserver l’entrée si la suppression échoue. Une seconde tentative de suppression de la même clé est sans effet lorsqu’elle a déjà disparu.

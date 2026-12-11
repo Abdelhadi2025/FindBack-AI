@@ -4,11 +4,12 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize, forkJoin, map, type Observable } from 'rxjs';
 import { redirectOnSessionEnd } from '../auth.guard';
 import { Icon } from '../ui';
-import { ListingApi, listingError, listingLabel, type Listing } from './listing-api';
+import { ListingApi, listingError, listingLabel, listingPhotoUrl, type Listing } from './listing-api';
+import { ListingPhoto } from './listing-photo';
 import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
 
 @Component({
-  imports: [CalendarDate, RouterLink, Icon, ListingLoading, ListingTypeBadge],
+  imports: [CalendarDate, RouterLink, Icon, ListingLoading, ListingTypeBadge, ListingPhoto],
   template: `
     <section class="listing-page listing-editor wrap" aria-label="Détail de l’annonce">
       <a class="listing-back" [routerLink]="own ? '/mes-annonces' : '/annonces'">{{ own ? 'Mes annonces' : 'Toutes les annonces' }}</a>
@@ -23,7 +24,7 @@ import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
         </div>
       } @else if (data.value(); as loaded) {
         <article class="panel listing-detail">
-          <div class="listing-illustration"><fb-icon name="case" /><span>Sans photo</span></div>
+          <fb-listing-photo [source]="photoUrl(loaded.listing, own)" [alt]="'Photo de l’objet : ' + loaded.listing.title" [lazy]="false" />
           <div class="listing-detail-body">
             <div class="listing-tags">
               <fb-listing-type [type]="loaded.listing.type" />
@@ -96,6 +97,7 @@ export class ListingDetail {
   protected readonly error = signal('');
   protected readonly notice = signal(this.own ? this.api.takeNotice() : '');
   protected readonly label = listingLabel;
+  protected readonly photoUrl = listingPhotoUrl;
   protected readonly message = listingError;
 
   constructor() {

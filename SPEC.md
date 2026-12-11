@@ -277,6 +277,7 @@ Chaque mission est soumise à l’approbation du porteur du projet avant de comm
 - **Tâches.** Ajouter aperçu, envoi, remplacement et retrait. Détecter le format réel, limiter taille et dimensions, réencoder sans métadonnées et servir la photo via Express. Prévoir le nettoyage des fichiers remplacés ou retirés.
 - **Livrables et acceptation.** Les cartes et les détails affichent la photo ou un emplacement de remplacement. Seul l’auteur peut modifier la photo. Le fichier stocké est nettoyé et le bucket bloque l’accès public direct.
 - **Tests requis.** Image valide, métadonnées GPS retirées, fichier trop volumineux ou invalide, contrôle des droits et reprise après échec du nettoyage. Vérifier la persistance avec le bucket réel.
+- **Paramètres de mise en œuvre.** Une seule image fixe JPEG, PNG ou WebP par annonce. Limites de 5 Mio, 6 000 pixels par côté et 20 mégapixels décodés. Express stocke uniquement le WebP nettoyé, limité à 1 600 pixels par côté, dans un bucket S3 privé. La photo d’une annonce active suit la visibilité du catalogue. Celle d’une annonce clôturée reste accessible à l’auteur. Les modifications d’image partagent les quotas d’écriture. Le remplacement et le retrait avancent atomiquement la version visuelle; le nettoyage des objets est repris à partir de MongoDB.
 
 ### M5 — Embeddings et premier classement · 3 h
 

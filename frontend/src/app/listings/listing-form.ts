@@ -1,16 +1,18 @@
+import { HttpEventType } from '@angular/common/http';
 import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { finalize, forkJoin, map, of } from 'rxjs';
+import { filter, finalize, forkJoin, map, of, switchMap, tap } from 'rxjs';
 import { AuthService } from '../auth.service';
-import { ListingApi, listingError, type ListingType } from './listing-api';
+import { ListingApi, listingError, listingPhotoUrl, photoErrorMessage, type Listing, type ListingInput, type ListingType } from './listing-api';
 import { parisToday, validEventDate } from './listing-calendar';
 import { ListingReauth } from './listing-reauth';
+import { ListingPhotoInput, type PhotoDraft } from './listing-photo';
 import { CalendarDate, ListingLoading } from './listing-ui';
 
 @Component({
-  imports: [ReactiveFormsModule, RouterLink, CalendarDate, ListingLoading, ListingReauth],
+  imports: [ReactiveFormsModule, RouterLink, CalendarDate, ListingLoading, ListingReauth, ListingPhotoInput],
   template: `
     <section class="listing-page listing-editor wrap" aria-labelledby="listing-form-title">
       <a class="listing-back" routerLink="/mes-annonces">Mes annonces</a>
@@ -33,7 +35,7 @@ import { CalendarDate, ListingLoading } from './listing-ui';
         @if (loaded.listing?.status === 'CLOSED') {
           <p class="feedback" role="status">Une annonce clôturée ne peut plus être modifiée.</p>
         } @else {
-        <form class="panel listing-form" [formGroup]="form" [attr.aria-busy]="saving()" (ngSubmit)="save()" novalidate>
+        <form class="panel listing-form" [formGroup]="form" (ngSubmit)="save()" novalidate>
           <div class="listing-form-grid">
             <div class="field">
               <label for="listing-type">Type d’annonce</label>
@@ -92,12 +94,24 @@ import { CalendarDate, ListingLoading } from './listing-ui';
               aria-describedby="listing-private-hint" [attr.aria-invalid]="invalid('privateDetails')"></textarea>
             <p class="muted hint" id="listing-private-hint">Gardez ici un signe distinctif visible uniquement par vous. Maximum 500 caractères.</p>
           </div>
+          <fb-listing-photo-input [existing]="existingPhoto()" [enabled]="loaded.options.photosEnabled === true"
+            [busy]="saving()" [draft]="photoDraft()" (draftChange)="photoDraft.set($event)" />
+          @if (uploadProgress(); as progress) {
+            <div class="field">
+              <label for="listing-photo-progress">Envoi de la photo · {{ progress.percent }} %</label>
+              <progress id="listing-photo-progress" [value]="progress.percent" max="100"></progress>
+              <p class="muted hint" role="status">{{ progress.percent === 100 ? 'Vérification et enregistrement de l’image…' : 'Envoi en cours…' }}</p>
+            </div>
+          }
+          @if (stored() && !id() && error()) {
+            <p class="feedback" role="status">Votre annonce existe. Vous pouvez réessayer la photo ou terminer sans photo.</p>
+          }
           @if (error()) { <p class="feedback error" role="alert">{{ error() }}</p> }
           <div class="listing-controls">
             <button #saveButton type="submit" class="button primary" [disabled]="saving() || needsReauth()" [attr.aria-busy]="saving()">
-              {{ saving() ? 'Enregistrement…' : id() ? 'Enregistrer les modifications' : 'Publier l’annonce' }}
+              {{ saving() ? 'Enregistrement…' : id() ? 'Enregistrer les modifications' : stored() ? 'Terminer la publication' : 'Publier l’annonce' }}
             </button>
-            <a class="button secondary" [routerLink]="id() ? ['/mes-annonces', id()] : ['/mes-annonces']">Annuler</a>
+            <a class="button secondary" [routerLink]="(id() ?? stored()?.id) ? ['/mes-annonces', id() ?? stored()?.id] : ['/mes-annonces']">{{ stored() && !id() ? 'Voir l’annonce' : 'Annuler' }}</a>
           </div>
         </form>
         }
@@ -142,11 +156,18 @@ export class ListingForm {
   protected readonly saving = signal(false);
   protected readonly error = signal('');
   protected readonly message = listingError;
+  protected readonly photoDraft = signal<PhotoDraft>(null);
+  protected readonly uploadProgress = signal<{ percent: number } | null>(null);
+  protected readonly stored = signal<Listing | null>(null);
+  protected readonly existingPhoto = computed(() => listingPhotoUrl(this.stored() ??
+    (this.data.hasValue() ? this.data.value().listing : null), true));
 
   constructor() {
     effect(() => {
       if (!this.data.hasValue()) return;
       const listing = this.data.value().listing;
+      this.stored.set(null);
+      this.photoDraft.set(null);
       if (listing) {
         const { type, category, zoneId, eventDate, title, description, privateDetails } = listing;
         this.form.reset({ type, category, zoneId, eventDate, title, description, privateDetails: privateDetails ?? '' });
@@ -184,16 +205,41 @@ export class ListingForm {
     }
 
     const id = this.id();
+    const persisted = this.stored() ?? (this.data.hasValue() ? this.data.value().listing : null);
+    const draft = this.photoDraft();
+    const fields = this.form.getRawValue();
+    const unchanged = persisted && Object.entries(fields).every(([key, value]) => (persisted[key as keyof ListingInput] ?? '') === value);
+    const text = unchanged ? of(persisted) : this.api.save(fields, id ?? persisted?.id, this.draftAccount?.id);
+    let handlingPhoto = false;
     this.saving.set(true);
-    this.api.save(this.form.getRawValue(), id ?? undefined, this.draftAccount?.id).pipe(
+    text.pipe(
+      switchMap(listing => {
+        this.stored.set(listing);
+        handlingPhoto = !!draft;
+        if (draft === 'remove') return this.api.removePhoto(listing.id, this.draftAccount?.id);
+        if (!draft) return of(listing);
+        this.uploadProgress.set({ percent: 0 });
+        return this.api.uploadPhoto(listing.id, draft, this.draftAccount?.id).pipe(
+          tap(event => {
+            if (event.type === HttpEventType.UploadProgress) {
+              this.uploadProgress.set({ percent: Math.min(100, Math.round(100 * event.loaded / (event.total || draft.size))) });
+            }
+          }),
+          filter(event => event.type === HttpEventType.Response),
+          map(response => response.body!.listing),
+        );
+      }),
       takeUntilDestroyed(this.destroyRef),
-      finalize(() => this.saving.set(false)),
+      finalize(() => {
+        this.saving.set(false);
+        this.uploadProgress.set(null);
+      }),
     ).subscribe({
       next: listing => {
         this.api.notice.set(id ? 'Votre annonce a été modifiée.' : 'Votre annonce a été publiée.');
         void this.router.navigate(['/mes-annonces', listing.id], { replaceUrl: true });
       },
-      error: error => this.error.set(listingError(error)),
+      error: error => this.error.set(handlingPhoto ? photoErrorMessage(error) : listingError(error)),
     });
   }
 }
