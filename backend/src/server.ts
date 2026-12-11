@@ -14,8 +14,11 @@ import { createEmbeddingWorker, createListingMatching, prepareMatchingIndexes } 
 import { openAIAnalyzePhoto, readVisualConfig } from './visual-analysis.js';
 import { prepareVisualIndexes } from './visual-store.js';
 import { createVisualWorker } from './visual-worker.js';
+import { AccountEmailBudget, createAccountEmail } from './account-email.js';
+import { readEmailConfig, resendEmail } from './transactional-email.js';
 
 const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
+const emailConfig = readEmailConfig(process.env);
 const angularDirectory = fileURLToPath(
   new URL('../../frontend/dist/findback-ai/browser/', import.meta.url),
 );
@@ -125,11 +128,21 @@ async function prepareAuthIndexes() {
   }
 }
 
+async function prepareAccountEmailIndexes() {
+  try {
+    await AccountEmailBudget.createIndexes();
+  } catch {
+    console.error('Account email budget indexes unavailable. Retrying in 10 seconds.');
+    setTimeout(() => void prepareAccountEmailIndexes(), retryIntervalMs).unref();
+  }
+}
+
 async function connectToDatabase(uri: string) {
   try {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 3_000 });
     console.info('MongoDB connected.');
     if (secret) void prepareAuthIndexes();
+    if (secret && emailConfig) void prepareAccountEmailIndexes();
     void prepareListingIndexes();
     void refreshPhotoBucket();
     void maintainPhotoCleanup();
@@ -151,6 +164,7 @@ const databaseReady = () => mongoose.connection.readyState === 1;
 const auth = secret ? {
   secret,
   users: mongoUsers,
+  email: emailConfig && createAccountEmail(origin, resendEmail(emailConfig.key, emailConfig.from), emailConfig.enforce),
   ready: () => databaseReady() && authIndexesReady,
 } : undefined;
 const store = createListingService(readListingLimits(process.env), Date.now, !!visualWorker);

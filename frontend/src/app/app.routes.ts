@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { AccountPage } from './account-page';
+import { AccountEmailPage } from './account-email-page';
 import { AuthForm } from './auth-form';
 import { requireSession } from './auth.guard';
 import { Landing } from './landing';
@@ -13,6 +14,9 @@ export const routes: Routes = [
   { path: 'etat-du-service', component: ServiceStatus, title: 'État du service | FindBack AI' },
   { path: 'inscription', component: AuthForm, data: { register: true }, title: 'Créer un compte | FindBack AI' },
   { path: 'connexion', component: AuthForm, title: 'Connexion | FindBack AI' },
+  { path: 'mot-de-passe-oublie', component: AccountEmailPage, data: { mode: 'forgot' }, title: 'Mot de passe oublié | FindBack AI' },
+  { path: 'reinitialiser-mot-de-passe', component: AccountEmailPage, data: { mode: 'reset' }, title: 'Réinitialiser le mot de passe | FindBack AI' },
+  { path: 'verifier-email', component: AccountEmailPage, data: { mode: 'verify' }, title: 'Vérifier mon adresse e-mail | FindBack AI' },
   { path: 'profil', component: AccountPage, canActivate: [requireSession], data: { profile: true }, title: 'Mon profil | FindBack AI' },
   { path: 'tableau-de-bord', component: AccountPage, canActivate: [requireSession], title: 'Tableau de bord | FindBack AI' },
   { path: 'annonces', component: ListingCatalogue, title: 'Annonces | FindBack AI' },

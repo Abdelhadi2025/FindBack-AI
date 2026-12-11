@@ -61,6 +61,7 @@ const passwordByteLimit: ValidatorFn = control =>
               (register ? 'Créer mon compte' : 'Me connecter') }}
           </button>
         </form>
+        @if (!register) { <p class="switch-link"><a routerLink="/mot-de-passe-oublie">Mot de passe oublié ?</a></p> }
         <p class="switch-link">
           {{ register ? 'Vous avez déjà un compte ?' : 'Vous découvrez FindBack AI ?' }}
           <a [routerLink]="register ? '/connexion' : '/inscription'">
@@ -89,6 +90,8 @@ export class AuthForm {
       case 'expiree': return 'Votre session a expiré ou a pris fin. Reconnectez-vous pour continuer.';
       case 'indisponible': return 'Impossible de vérifier la session. Vous pouvez réessayer de vous connecter.';
       case 'deconnexion-locale': return 'La session a été fermée dans ce navigateur. Sa révocation sur le serveur n’a pas pu être confirmée.';
+      case 'inscription': return 'Si votre inscription a abouti, un lien de vérification vous a été envoyé. Connectez-vous pour continuer.';
+      case 'inscription-sans-email': return 'Si votre inscription a abouti, vous pouvez maintenant vous connecter.';
       default: return '';
     }
   })));
@@ -116,8 +119,14 @@ export class AuthForm {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.loading.set(false)),
     ).subscribe({
-      next: () => {
+      next: result => {
         this.password.reset();
+        if ('accepted' in result) {
+          void this.router.navigate(['/connexion'], {
+            queryParams: { session: result.emailVerificationAvailable ? 'inscription' : 'inscription-sans-email' }, replaceUrl: true,
+          });
+          return;
+        }
         const returnTo = loginReturnUrl(this.route.snapshot.queryParamMap.get('returnTo'));
         void this.router.navigateByUrl(returnTo ?? '/tableau-de-bord', { replaceUrl: true });
       },

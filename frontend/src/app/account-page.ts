@@ -35,6 +35,21 @@ import { redirectOnSessionEnd } from './auth.guard';
                 </dl>
               </div>
             </section>
+            @if (user.emailVerificationAvailable) {
+              <section class="panel session-card" aria-labelledby="verification-title">
+                <div>
+                  <h2 id="verification-title">Vérification de l’adresse e-mail</h2>
+                  <p class="muted">{{ user.emailVerified ? 'Votre adresse e-mail est vérifiée.' : 'Votre adresse e-mail reste à vérifier.' }}</p>
+                </div>
+                @if (!user.emailVerified) {
+                  <div class="session-actions">
+                    <button type="button" class="button secondary" (click)="resend()" [disabled]="sending()">Renvoyer le lien</button>
+                    @if (emailNotice()) { <p class="feedback" role="status">{{ emailNotice() }}</p> }
+                    @if (emailError()) { <p class="feedback error" role="alert">{{ emailError() }}</p> }
+                  </div>
+                }
+              </section>
+            }
           } @else {
             <div class="workspace-grid">
               <section class="panel workspace-card">
@@ -70,11 +85,25 @@ export class AccountPage {
   protected readonly profile = inject(ActivatedRoute).snapshot.data['profile'] === true;
   protected readonly loading = signal(false);
   protected readonly error = signal('');
+  protected readonly sending = signal(false);
+  protected readonly emailNotice = signal('');
+  protected readonly emailError = signal('');
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
     redirectOnSessionEnd();
+  }
+
+  protected resend() {
+    if (this.sending()) return;
+    this.emailNotice.set('');
+    this.emailError.set('');
+    this.sending.set(true);
+    this.auth.resendVerification().pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.sending.set(false))).subscribe({
+      next: () => this.emailNotice.set('Si un nouvel envoi est possible, vous recevrez un lien de vérification. Vérifiez aussi vos courriers indésirables.'),
+      error: (error: HttpErrorResponse) => this.emailError.set(authErrorMessage(error)),
+    });
   }
 
   protected logout() {

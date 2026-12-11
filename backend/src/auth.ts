@@ -4,6 +4,7 @@ import express, { type ErrorRequestHandler, type Request, type RequestHandler, t
 import jwt from 'jsonwebtoken';
 import type { PublicUser, UserStore } from './user.js';
 import { handleRequestError, limitRequests as limit, logRequestFailure } from './security.js';
+import { validEmailToken, type AccountEmail } from './account-email.js';
 
 const sessionSeconds = 15 * 60;
 const absoluteSessionSeconds = 8 * 60 * 60;
@@ -18,6 +19,20 @@ export interface AuthOptions {
   ready: () => boolean;
   users: UserStore;
   now?: () => number;
+  email?: AccountEmail;
+}
+
+function emailAddress(value: unknown) {
+  if (typeof value !== 'string') return;
+  const email = value.trim().toLowerCase();
+  return email.length <= 254 && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email) ? email : undefined;
+}
+
+export function requireVerifiedEmail(enforce: boolean): RequestHandler {
+  return (_request, response, next) => {
+    if (!enforce || response.locals.user?.emailVerified === true) next();
+    else response.status(403).json({ code: 'EMAIL_VERIFICATION_REQUIRED', error: 'Verify your email address first.' });
+  };
 }
 
 function credentials(body: unknown, minLength: number) {
@@ -26,10 +41,9 @@ function credentials(body: unknown, minLength: number) {
       Object.keys(body).some(key => key !== 'email' && key !== 'password')) return;
 
   if (typeof body.email !== 'string' || typeof body.password !== 'string') return;
-  const email = body.email.trim().toLowerCase();
+  const email = emailAddress(body.email);
   const password = body.password;
-  if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(email) ||
-      password.length < minLength || Buffer.byteLength(password) > 72) return;
+  if (!email || password.length < minLength || Buffer.byteLength(password) > 72) return;
   return { email, password };
 }
 
@@ -59,7 +73,11 @@ function readSession(cookieHeader: string | undefined, cookieName: string, secre
 }
 
 export function createAuth(options: AuthOptions) {
-  const { secret, secure, ready, users, now = () => Math.floor(Date.now() / 1000) } = options;
+  const { secret, secure, ready, users, email, now = () => Math.floor(Date.now() / 1000) } = options;
+  const userResponse = (user: PublicUser) => ({
+    user: email ? { ...user, emailVerified: user.emailVerified === true, emailVerificationAvailable: true } :
+      { id: user.id, email: user.email },
+  });
   const cookieName = secure ? '__Host-findback_session' : 'findback_session';
   const cookieOptions = { httpOnly: true, secure, sameSite: 'lax', path: '/' } as const;
   function sessionHeaders(response: Response, startedAt: number, expiresAt: number, current: number) {
@@ -139,20 +157,14 @@ export function createAuth(options: AuthOptions) {
       response.status(400).json({ error: 'Provide a valid email and a password of at least 12 characters and at most 72 UTF-8 bytes.' });
       return;
     }
-    const sessionId = randomUUID();
     const passwordHash = await bcrypt.hash(input.password, bcryptCost);
     try {
-      const user = await users.create(input.email, passwordHash, sessionId);
-      const current = now();
-      issueSession(response, user, sessionId, current, current);
-      response.status(201).json({ user });
+      const user = await users.create(input.email, passwordHash);
+      email?.sendVerification(user.email, user.id);
     } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
-        response.status(409).json({ error: 'Email is already registered.' });
-        return;
-      }
-      throw error;
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 11000)) throw error;
     }
+    response.status(202).json({ accepted: true, emailVerificationAvailable: !!email });
   });
 
   const validateLogin: RequestHandler = (request, response, next) => {
@@ -176,14 +188,14 @@ export function createAuth(options: AuthOptions) {
       return;
     }
     const sessionId = randomUUID();
-    if (!await users.startSession(user.id, sessionId)) {
+    if (!await users.startSession(user.id, sessionId, hash)) {
       response.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
-    const publicUser = { id: user.id, email: user.email };
+    const publicUser = { id: user.id, email: user.email, emailVerified: user.emailVerified };
     const current = now();
     issueSession(response, publicUser, sessionId, current, current);
-    response.json({ user: publicUser });
+    response.json(userResponse(publicUser));
   });
 
   router.post('/logout', async (request, response) => {
@@ -211,7 +223,7 @@ export function createAuth(options: AuthOptions) {
       keyGenerator: (_request, response) => response.locals.session.userId,
     }),
     requireDatabase, findSessionUser, (_request, response) => {
-    response.json({ user: response.locals.user });
+    response.json(userResponse(response.locals.user));
   });
   router.post('/renew', limit({ identifier: 'renewal-network', windowMs: 60_000, limit: 300 }),
     identifySession,
@@ -229,7 +241,80 @@ export function createAuth(options: AuthOptions) {
       if (expiresAt - current <= renewWithinSeconds && expiresAt < startedAt + absoluteSessionSeconds) {
         issueSession(response, response.locals.user, sessionId, startedAt, current);
       }
-      response.json({ user: response.locals.user });
+      response.json(userResponse(response.locals.user));
+    });
+
+  const emailAvailable: RequestHandler = (_request, response, next) => {
+    if (email) next();
+    else response.status(503).json({ code: 'ACCOUNT_EMAIL_UNAVAILABLE', error: 'Account email is unavailable.' });
+  };
+  const network = (identifier: string, maximum: number) => limit({ identifier, windowMs: 15 * 60_000, limit: maximum });
+  const accountLimit = (identifier: string, key: (_request: Request, response: Response) => string) =>
+    limit({ identifier, windowMs: 15 * 60_000, limit: 5, keyGenerator: key });
+  const currentUser = (_request: Request, response: Response) => response.locals.user.id;
+  const invalidLink = (response: Response) =>
+    response.status(400).json({ code: 'ACCOUNT_LINK_INVALID', error: 'This account link is invalid or expired.' });
+
+  router.post('/verification/resend', network('verify-resend-network', 30), emailAvailable, requireAuth,
+    accountLimit('verify-resend-account', currentUser), (_request: Request, response: Response) => {
+      const { id, email: address, emailVerified } = response.locals.user;
+      if (!emailVerified) email!.sendVerification(address, id);
+      response.status(202).json({ accepted: true });
+    });
+  router.post('/verification/confirm', network('verify-confirm-network', 40), emailAvailable, requireAuth,
+    accountLimit('verify-confirm-account', currentUser), json, async (request: Request, response: Response) => {
+      const token = request.body?.token;
+      const { id, email: address } = response.locals.user;
+      if (!validEmailToken(token) || !await email!.verify(address, id, response.locals.session.sessionId, token)) {
+        invalidLink(response);
+        return;
+      }
+      response.json(userResponse({ id, email: address, emailVerified: true }));
+    });
+  const validateRecovery: RequestHandler = (request, response, next) => {
+    const address = emailAddress(request.body?.email);
+    if (!address) {
+      response.status(400).json({ error: 'Provide a valid email address.' });
+      return;
+    }
+    response.locals.recoveryEmail = address;
+    next();
+  };
+  router.post('/password/forgot', network('password-forgot-network', 30), emailAvailable, requireDatabase, json, validateRecovery,
+    accountLimit('password-forgot-address', (_request, response) =>
+      createHmac('sha256', secret).update('password-forgot:' + response.locals.recoveryEmail).digest('hex')),
+    (_request, response) => {
+      email!.requestReset(response.locals.recoveryEmail);
+      response.status(202).json({ accepted: true });
+    });
+  let resetInProgress = 0;
+  const resetTokenLimit = limit({
+    identifier: 'password-reset-token', windowMs: 15 * 60_000, limit: 5,
+    skip: request => !validEmailToken(request.body?.token),
+    keyGenerator: request => createHmac('sha256', secret).update('password-reset:' + request.body.token).digest('hex'),
+  });
+  router.post('/password/reset', network('password-reset-network', 15), emailAvailable, requireDatabase, json,
+    resetTokenLimit, async (request, response) => {
+      const { token, password } = request.body ?? {};
+      if (typeof password !== 'string' || password.length < 12 || Buffer.byteLength(password) > 72) {
+        response.status(400).json({ error: 'Invalid new password.' });
+        return;
+      }
+      if (resetInProgress >= 2) {
+        response.set('Retry-After', '2').status(429).json({ error: 'Too many requests. Try again later.' });
+        return;
+      }
+      resetInProgress++;
+      try {
+        if (!validEmailToken(token) || !await email!.canReset(token) ||
+            !await email!.reset(token, await bcrypt.hash(password, bcryptCost))) {
+          invalidLink(response);
+          return;
+        }
+        response.clearCookie(cookieName, cookieOptions).status(204).end();
+      } finally {
+        resetInProgress--;
+      }
     });
 
   const handleError: ErrorRequestHandler = (error, request, response, next) => {

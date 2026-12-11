@@ -16,17 +16,17 @@ async function fixture(context: TestContext, now?: () => number) {
   const sensitiveFailure = 'synthetic diagnostics that must never appear in output';
   let failSessionLookup = false;
   const users: UserStore = {
-    async create(email, passwordHash, sessionId) {
+    async create(email, passwordHash) {
       if (rows.has(email)) throw Object.assign(new Error(), { code: 11000 });
       const id = (rows.size + 1).toString(16).padStart(24, '0');
-      rows.set(email, { id, email, passwordHash, sessionId });
+      rows.set(email, { id, email, passwordHash });
       return { id, email };
     },
     async findCredentials(email) {
       return rows.get(email) ?? null;
     },
-    async startSession(id, sessionId) {
-      const row = [...rows.values()].find(user => user.id === id);
+    async startSession(id, sessionId, passwordHash) {
+      const row = [...rows.values()].find(user => user.id === id && user.passwordHash === passwordHash);
       if (!row) return false;
       row.sessionId = sessionId;
       return true;
@@ -54,8 +54,12 @@ async function fixture(context: TestContext, now?: () => number) {
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const registerAndLogin = async (address = email) => {
+    assert.equal((await post('register', { email: address, password })).status, 202);
+    return post('login', { email: address, password });
+  };
   return {
-    send, post, rows, sensitiveFailure,
+    send, post, registerAndLogin, rows, sensitiveFailure,
     setAvailable: (available: boolean) => { ready = available; },
     breakSessionLookup: () => { failSessionLookup = true; },
   };
@@ -73,20 +77,21 @@ function sessionCookie(response: Response) {
 test('registers, authenticates, rotates and revokes sessions without exposing credentials', async context => {
   const { send, post, rows } = await fixture(context);
   const registered = await post('register', { email: ' Person@Example.Test ', password });
-  assert.equal(registered.status, 201);
+  assert.equal(registered.status, 202);
   const user = { id: '000000000000000000000001', email };
-  assert.deepEqual(await registered.json(), { user });
-  const registrationCookie = sessionCookie(registered);
+  assert.deepEqual(await registered.json(), { accepted: true, emailVerificationAvailable: false });
+  assert.equal(registered.headers.has('set-cookie'), false);
   assert.equal(registered.headers.get('cache-control'), 'no-store');
-  assert.equal(registered.headers.get('x-session-ttl'), '900');
   const stored = rows.get(email);
   assert(stored && stored.passwordHash !== password && await bcrypt.compare(password, stored.passwordHash));
 
   const loggedIn = await post('login', { email, password });
   assert.equal(loggedIn.status, 200);
   assert.deepEqual(await loggedIn.json(), { user });
-  const cookie = sessionCookie(loggedIn);
-  assert.equal((await send('me', { headers: { Cookie: registrationCookie } })).status, 401);
+  assert.equal(loggedIn.headers.get('x-session-ttl'), '900');
+  const originalCookie = sessionCookie(loggedIn);
+  const cookie = sessionCookie(await post('login', { email, password }));
+  assert.equal((await send('me', { headers: { Cookie: originalCookie } })).status, 401);
   const me = await send('me', { headers: { Cookie: cookie } });
   assert.equal(me.status, 200);
   assert(Number(me.headers.get('x-session-ttl')) > 0 && Number(me.headers.get('x-session-ttl')) <= 900);
@@ -102,8 +107,8 @@ test('registers, authenticates, rotates and revokes sessions without exposing cr
 test('renews active cookies near their idle deadline within the absolute session lifetime', async context => {
   const start = 1_800_000_000;
   let now = start;
-  const { send, post } = await fixture(context, () => now);
-  const cookie = sessionCookie(await post('register', { email, password }));
+  const { send, post, registerAndLogin } = await fixture(context, () => now);
+  const cookie = sessionCookie(await registerAndLogin());
   const headers = { Cookie: cookie };
   assert.equal((await post('renew', {}, { ...headers, Origin: 'https://other.test' })).status, 403);
   const early = await post('renew', {}, headers);
@@ -155,17 +160,17 @@ test('validates input and uses the unique-email conflict path under concurrent r
     post('register', { email, password }),
     post('register', { email: email.toUpperCase(), password }),
   ]);
-  assert.deepEqual(attempts.map(response => response.status).sort(), [201, 409]);
+  assert.deepEqual(attempts.map(response => response.status), [202, 202]);
   assert.equal(rows.size, 1);
-  const conflict = attempts.find(response => response.status === 409);
-  assert.deepEqual(await conflict?.json(), { error: 'Email is already registered.' });
+  assert(attempts.every(response => !response.headers.has('set-cookie')));
+  assert.deepEqual(await Promise.all(attempts.map(response => response.json())), [
+    { accepted: true, emailVerificationAvailable: false }, { accepted: true, emailVerificationAvailable: false },
+  ]);
 });
 
 test('rejects invalid credentials, invalid sessions, cross-origin writes and malformed JSON', async context => {
-  const { send, post, setAvailable } = await fixture(context);
-  const registered = await post('register', { email, password });
-  assert.equal(registered.status, 201);
-  const active = jwt.decode(sessionCookie(registered).split('=')[1]);
+  const { send, post, setAvailable, registerAndLogin } = await fixture(context);
+  const active = jwt.decode(sessionCookie(await registerAndLogin()).split('=')[1]);
   assert(active && typeof active !== 'string' && active.sub && active.jti);
   for (const input of [{ email, password: 'wrong' }, { email: 'missing@example.test', password }]) {
     const result = await post('login', input);
@@ -198,9 +203,9 @@ test('rejects invalid credentials, invalid sessions, cross-origin writes and mal
 
 test('limits failures per normalized account without charging successful logins or blocking shared IP users', async context => {
   const { post } = await fixture(context);
-  assert.equal((await post('register', { email, password })).status, 201);
+  assert.equal((await post('register', { email, password })).status, 202);
   const other = 'other@example.test';
-  assert.equal((await post('register', { email: other, password })).status, 201);
+  assert.equal((await post('register', { email: other, password })).status, 202);
   for (let count = 0; count < 9; count++) {
     assert.equal((await post('login', { email, password })).status, 200);
   }
@@ -226,9 +231,9 @@ test('keeps network ceilings for malformed logins and unauthenticated session re
 });
 
 test('caps session reads per account without locking out another account on the same network', async context => {
-  const { post, send } = await fixture(context);
-  const first = sessionCookie(await post('register', { email, password }));
-  const second = sessionCookie(await post('register', { email: 'other@example.test', password }));
+  const { send, registerAndLogin } = await fixture(context);
+  const first = sessionCookie(await registerAndLogin());
+  const second = sessionCookie(await registerAndLogin('other@example.test'));
   for (let count = 0; count < 30; count++) {
     assert.equal((await send('me', { headers: { Cookie: first } })).status, 200);
   }
@@ -238,8 +243,8 @@ test('caps session reads per account without locking out another account on the 
 
 test('clears the cookie during an outage and logs a correlation ID without claiming revocation', async context => {
   const logs = context.mock.method(console, 'error', () => {});
-  const { post, send, setAvailable } = await fixture(context);
-  const cookie = sessionCookie(await post('register', { email, password }));
+  const { post, send, setAvailable, registerAndLogin } = await fixture(context);
+  const cookie = sessionCookie(await registerAndLogin());
   setAvailable(false);
   const response = await post('logout', undefined, { Cookie: cookie });
   assert.equal(response.status, 503);
@@ -257,8 +262,8 @@ test('clears the cookie during an outage and logs a correlation ID without claim
 
 test('returns a generic server error and logs only an allowlisted event and request ID', async context => {
   const logs = context.mock.method(console, 'error', () => {});
-  const { post, send, breakSessionLookup, sensitiveFailure } = await fixture(context);
-  const cookie = sessionCookie(await post('register', { email, password }));
+  const { send, breakSessionLookup, sensitiveFailure, registerAndLogin } = await fixture(context);
+  const cookie = sessionCookie(await registerAndLogin());
   breakSessionLookup();
   const response = await send('me', { headers: { Cookie: cookie } });
   assert.equal(response.status, 500);

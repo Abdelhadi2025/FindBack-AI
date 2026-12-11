@@ -45,13 +45,13 @@ Toutes les écritures sous `/api`, notamment `POST`, `PUT`, `PATCH` et `DELETE`,
 
 | Route | Succès | Erreurs courantes |
 |---|---|---|
-| `POST /api/auth/register` | `201`, objet `user` et cookie | `400` données invalides, `409` e-mail déjà inscrit |
+| `POST /api/auth/register` | `202`, confirmation générique, puis connexion explicite | `400` données invalides, `429` quota dépassé |
 | `POST /api/auth/login` | `200`, objet `user` et cookie | `400` données invalides, `401` identifiants invalides |
 | `POST /api/auth/logout` | `204`, révocation de la session et suppression du cookie | `403` origine refusée, `503` cookie supprimé avec révocation non confirmée |
 | `GET /api/auth/me` | `200`, objet `user` | `401` session absente, invalide ou expirée |
 | `POST /api/auth/renew` | `200`, objet `user` et cookie renouvelé si nécessaire | `401` session expirée ou révoquée, `403` origine refusée, `429` quota dépassé |
 
-L’objet `user` contient uniquement `id` et `email`. Les erreurs utilisent `{ "error": "…" }`, avec un code additionnel pour une session expirée ou une révocation non confirmée. Une origine refusée donne `403` et un dépassement de débit donne `429`. Les réponses de session valides fournissent le temps restant, en secondes, dans `X-Session-Ttl`.
+L’objet `user` contient `id` et `email`. Lorsque les e-mails de compte sont activés, les réponses authentifiées indiquent aussi `emailVerified` et `emailVerificationAvailable`. Les erreurs utilisent `{ "error": "…" }`, avec un code additionnel pour certaines erreurs fonctionnelles. Une origine refusée donne `403` et un dépassement de débit donne `429`. Les réponses de session valides fournissent le temps restant, en secondes, dans `X-Session-Ttl`.
 
 Le cookie est `HttpOnly`, `SameSite=Lax` et `Secure` en production. Render active la configuration sécurisée même si `NODE_ENV` est mal renseigné. La session dure 15 minutes sans renouvellement et expire au plus tard 8 heures après sa création. Une interaction dans les cinq dernières minutes déclenche une demande de renouvellement depuis la même origine. Le renouvellement conserve l’identifiant révocable de la session et le cookie précédent conserve son délai d’origine. Une nouvelle connexion remplace la session précédente du compte.
 
@@ -230,3 +230,21 @@ La réponse de `GET /api/listings/mine/:id/matches` contient `photoAnalysis` sé
 Le score visuel compare à poids égaux la catégorie, les couleurs, la marque, la forme, le matériau, le motif et les signes distinctifs connus dans les deux photos. Les listes sont comparées comme des ensembles. Mission 6 exige au moins trois attributs comparables. En dessous de ce minimum, les éléments visuels sont insuffisants, le score visuel est omis et les poids disponibles sont renormalisés. Avec le texte, la distance et le temps disponibles, la complétude est alors de 70 %. Un score visuel égal à zéro indique au moins trois attributs comparables et aucune concordance. Avec les quatre critères, les poids sont de 30 % pour le visuel, 25 % pour le texte, 35 % pour la distance et 10 % pour le temps. Une analyse textuelle courante reste obligatoire. La présélection à 150 candidats et les seuils de 50 en texte et 60 au total sont conservés.
 
 Après compilation du backend, exécuter `node backend/evaluation/run-hybrid-fixture.mjs` depuis la racine pour reproduire le test de classement gratuit. Un argument de répertoire facultatif exporte les illustrations PNG. Les deux modes utilisent exactement les mêmes candidats, cosinus textuels et seuils. Les attributs sont annotés à la main. Le test vérifie l’effet du score et du traitement des données manquantes. La qualité d’extraction par OpenAI reste à valider avec des photos d’objets de démonstration après approbation des appels.
+## Mission 6.1 — Vérification d’e-mail et récupération
+
+Par défaut, `ACCOUNT_EMAIL_ENABLED=false` et `EMAIL_VERIFICATION_REQUIRED=false`. Aucun e-mail de compte n’est envoyé. Les comptes existants restent utilisables et la publication reste accessible. L’inscription renvoie une confirmation générique sans cookie, même si l’adresse existe déjà. L’utilisateur peut ensuite se connecter. Une adresse ne devient vérifiée qu’après confirmation de son lien depuis la session du même compte.
+
+| Route POST sous `/api/auth` | Résultat |
+|---|---|
+| `/verification/resend` | Confirmation générique `202` pour la session en cours |
+| `/verification/confirm` | `200` et compte vérifié si la session et le jeton correspondent |
+| `/password/forgot` | Même `202` pour toute adresse valide, inscrite ou inconnue |
+| `/password/reset` | `204` après changement du mot de passe et révocation de la session existante |
+
+Les liens portent leur jeton dans le fragment et une action explicite déclenche le POST. MongoDB conserve uniquement l’empreinte du jeton, l’adresse liée et les dates. Les liens de vérification expirent après 24 heures et ceux de récupération après 30 minutes. Un nouvel envoi remplace le lien précédent de même usage. Les compteurs réseau et par compte ou adresse complètent un délai d’une minute par type d’envoi et un quota MongoDB de 80 tentatives globales et 5 par compte par jour UTC. Les envois passent par une file bornée en mémoire. Un redémarrage ou une panne de livraison peut nécessiter une nouvelle demande après le délai. Les messages et les jetons ne figurent pas dans les journaux du serveur.
+
+### Configuration pour une acceptation réelle ultérieure
+
+1. Utiliser Resend en offre gratuite et un domaine ou sous-domaine déjà contrôlé. Vérifier les enregistrements DNS fournis par Resend et désactiver le suivi des clics et des ouvertures. Aucun achat ni abonnement n’est requis pour les tests simulés. Pour des destinataires réels arbitraires, Resend exige un domaine d’envoi vérifié. Le domaine de test du fournisseur permet uniquement les envois à l’adresse associée au compte Resend. [Offre gratuite](https://resend.com/pricing?product=transactional) · [Domaines vérifiés](https://resend.com/docs/dashboard/domains/introduction) · [Restriction du domaine de test](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
+2. Sur Render, renseigner `RESEND_API_KEY` comme secret avec permission d’envoi et `EMAIL_FROM` avec une adresse d’expédition du domaine vérifié, sans nom d’affichage. Pour un essai limité à la boîte du compte Resend, utiliser `EMAIL_FROM=onboarding@resend.dev`. Garder `APP_ORIGIN` égal à l’origine HTTPS exacte de l’application, ou utiliser la valeur `RENDER_EXTERNAL_URL` déjà prise en charge. Le serveur contacte `https://api.resend.com/emails` via HTTPS.
+3. Après autorisation, activer `ACCOUNT_EMAIL_ENABLED=true` avec `EMAIL_VERIFICATION_REQUIRED=false`. Vérifier la réception des deux messages sur une boîte contrôlée, le renvoi, les liens et la révocation de session. Activer `EMAIL_VERIFICATION_REQUIRED=true` uniquement après cette validation. Le contrôle réutilisable des comptes vérifiés sera appliqué aux routes de contact lors de leur mise en œuvre.

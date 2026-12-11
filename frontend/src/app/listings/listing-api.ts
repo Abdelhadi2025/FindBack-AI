@@ -173,6 +173,7 @@ export function listingError(error: unknown) {
       case 'LISTING_CLOSED': return 'Une annonce clôturée ne peut plus être modifiée.';
       case 'LISTING_TYPE_IMMUTABLE': return 'Le type de l’annonce ne peut plus être modifié après publication.';
       case 'SESSION_ACCOUNT_CHANGED': return 'Reconnectez-vous au compte qui a commencé ce formulaire.';
+      case 'EMAIL_VERIFICATION_REQUIRED': return 'Vérifiez votre adresse e-mail depuis votre profil avant de publier.';
     }
   }
   switch (status) {

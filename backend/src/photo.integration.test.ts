@@ -80,10 +80,12 @@ test('photo API preserves authorization, quotas, references and cleanup across c
     signal: AbortSignal.timeout(20_000),
   });
   async function register() {
-    const response = await request('/auth/register', 'POST', undefined, {
+    const credentials = {
       email: `${randomUUID()}@example.test`, password: randomBytes(24).toString('hex'),
-    });
-    assert.equal(response.status, 201);
+    };
+    assert.equal((await request('/auth/register', 'POST', undefined, credentials)).status, 202);
+    const response = await request('/auth/login', 'POST', undefined, credentials);
+    assert.equal(response.status, 200);
     const cookie = response.headers.get('set-cookie')?.split(';')[0];
     assert(cookie?.startsWith('findback_session='));
     const { user } = await response.json();

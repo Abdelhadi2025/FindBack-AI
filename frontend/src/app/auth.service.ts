@@ -6,6 +6,8 @@ import { catchError, finalize, map, of, shareReplay, tap, throwError, type Obser
 export interface Account {
   id: string;
   email: string;
+  emailVerified?: boolean;
+  emailVerificationAvailable?: boolean;
 }
 
 interface Credentials {
@@ -65,17 +67,46 @@ export class AuthService {
 
   authenticate(action: 'login' | 'register', credentials: Credentials, expectedAccount?: string) {
     const headers = expectedAccount ? { 'X-Expected-Account': expectedAccount } : undefined;
-    return this.http.post<{ user: Account }>(`/api/auth/${action}`, credentials, { observe: 'response', headers }).pipe(
+    return this.http.post<{ user: Account } | { accepted: true; emailVerificationAvailable?: boolean }>(
+      `/api/auth/${action}`, credentials, { observe: 'response', headers }).pipe(
       tap(response => {
-        if (expectedAccount && response.body?.user.id !== expectedAccount) {
+        const body = response.body;
+        if (expectedAccount && (!body || !('user' in body) || body.user.id !== expectedAccount)) {
           throw new HttpErrorResponse({ status: 401 });
         }
+        if (!body || !('user' in body)) return;
         this.clearSession();
         this.ended.set(false);
-        this.applySession(response);
+        this.applySession(response.clone({ body }));
       }),
       map(response => response.body!),
     );
+  }
+
+  resendVerification() {
+    return this.http.post('/api/auth/verification/resend', {});
+  }
+
+  confirmVerification(token: string) {
+    return this.http.post<{ user: Account }>('/api/auth/verification/confirm', { token }).pipe(
+      tap(({ user }) => {
+        if (this.account()?.id === user.id) {
+          this.sessionVersion++;
+          this.account.set(user);
+        }
+      }),
+    );
+  }
+
+  requestPasswordReset(email: string) {
+    return this.http.post('/api/auth/password/forgot', { email });
+  }
+
+  resetPassword(token: string, password: string) {
+    return this.http.post<void>('/api/auth/password/reset', { token, password }).pipe(tap(() => {
+      this.clearSession();
+      this.ended.set(false);
+    }));
   }
 
   logout(): Observable<'revoked' | 'local-only'> {
@@ -152,11 +183,11 @@ export class AuthService {
 }
 
 export function authErrorMessage(error: HttpErrorResponse): string {
+  if (error.error?.code === 'ACCOUNT_EMAIL_UNAVAILABLE') return 'Les e-mails de compte sont momentanément indisponibles.';
   switch (error.status) {
     case 400: return 'Vérifiez votre adresse e-mail et votre mot de passe.';
     case 401: return 'L’adresse e-mail ou le mot de passe est incorrect.';
     case 403: return 'Cette adresse du site ne permet pas de gérer votre session.';
-    case 409: return 'Un compte utilise déjà cette adresse e-mail.';
     case 429: return 'Trop de tentatives. Réessayez dans quelques minutes.';
     default: return 'Le service de compte est indisponible. Réessayez dans un instant.';
   }

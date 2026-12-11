@@ -57,7 +57,7 @@ function listingQuery(query: Record<string, unknown>, own: boolean): ListingPage
 }
 
 export function createListingRoutes(store: ListingStore, ready: () => boolean, requireAuth: RequestHandler[],
-  photos?: PhotoService, matching?: ListingMatching) {
+  photos?: PhotoService, matching?: ListingMatching, requireVerified: RequestHandler = (_request, _response, next) => next()) {
   const router = express.Router();
   const json = express.json({ limit: '16kb' });
   const publicReads = limitRequests({ identifier: 'catalogue-network', windowMs: 60_000, limit: 300 });
@@ -214,7 +214,7 @@ export function createListingRoutes(store: ListingStore, ready: () => boolean, r
       });
   }
 
-  router.post('/', requireAuth, matchDraftAccount, available, json, async (request: Request, response: Response) => {
+  router.post('/', requireAuth, matchDraftAccount, requireVerified, available, json, async (request: Request, response: Response) => {
     const input = listingInput(request.body);
     if (!input) {
       response.status(400).json({ error: 'Invalid listing fields.' });

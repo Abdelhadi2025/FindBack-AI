@@ -1,6 +1,6 @@
 import express from 'express';
 import { extname, join } from 'node:path';
-import { createAuth, type AuthOptions } from './auth.js';
+import { createAuth, requireVerifiedEmail, type AuthOptions } from './auth.js';
 import { apiOrigin, handleRequestError, requestCorrelation, securityHeaders } from './security.js';
 import { createListingRoutes } from './listing-routes.js';
 import type { ListingStore } from './listing.js';
@@ -43,7 +43,8 @@ export function createApp(
     const requireAuth = authentication?.requireAuth ?? [(_request, response) => {
       response.status(401).json({ error: 'Authentication required.' });
     }] satisfies import('express').RequestHandler[];
-    app.use('/api/listings', createListingRoutes(listings.store, listings.ready, requireAuth, listings.photos, listings.matching));
+    app.use('/api/listings', createListingRoutes(listings.store, listings.ready, requireAuth, listings.photos, listings.matching,
+      requireVerifiedEmail(auth?.email?.enforce === true)));
   }
 
   app.use('/api', (_request, response) => {
@@ -57,6 +58,9 @@ export function createApp(
       return;
     }
 
+    if (['/verifier-email', '/reinitialiser-mot-de-passe'].includes(request.path)) {
+      response.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    }
     response.sendFile(join(angularDirectory, 'index.html'));
   });
   app.use(handleRequestError);

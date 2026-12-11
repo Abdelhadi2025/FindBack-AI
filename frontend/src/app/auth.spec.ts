@@ -62,7 +62,7 @@ describe('Authentification', () => {
     expect(TestBed.inject(Router).url).toBe('/connexion');
   });
 
-  it('validates required fields and displays a duplicate-registration error in French', async () => {
+  it('validates required fields and handles the generic registration receipt with email disabled', async () => {
     const harness = await RouterTestingHarness.create('/inscription');
     const page = harness.routeNativeElement!;
     const form = page.querySelector('form')!;
@@ -80,9 +80,9 @@ describe('Authentification', () => {
     submit();
     harness.detectChanges();
     expect(page.querySelector('button[type=submit]')?.textContent).toContain('Création en cours');
-    http.expectOne('/api/auth/register').flush({}, { status: 409, statusText: 'Conflict' });
-    harness.detectChanges();
-    expect(page.querySelector('[role=alert]')?.textContent).toContain('Un compte utilise déjà cette adresse');
+    http.expectOne('/api/auth/register').flush({ accepted: true, emailVerificationAvailable: false }, { status: 202, statusText: 'Accepted' });
+    await nextTurn();
+    expect(harness.routeNativeElement?.querySelector('[role=status]')?.textContent).toContain('vous pouvez maintenant vous connecter');
   });
 
   it('reveals and masks passwords without submitting the form', async () => {

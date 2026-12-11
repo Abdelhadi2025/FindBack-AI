@@ -73,8 +73,10 @@ test('visual analysis uses the real photo lifecycle, private routes, budget, cac
         json: response.status === 204 ? undefined : await response.json() };
     }
     async function register() {
-      const user = await request('/auth/register', 'POST', undefined, { email: `${randomUUID()}@example.test`, password: randomUUID() });
-      assert.equal(user.status, 201);
+      const credentials = { email: `${randomUUID()}@example.test`, password: randomUUID() };
+      assert.equal((await request('/auth/register', 'POST', undefined, credentials)).status, 202);
+      const user = await request('/auth/login', 'POST', undefined, credentials);
+      assert.equal(user.status, 200);
       assert(user.cookie);
       return { cookie: user.cookie, id: user.json.user.id as string };
     }

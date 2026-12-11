@@ -46,12 +46,13 @@ test('real session cookies enforce listing ownership and MongoDB projections', {
     return { status: response.status, headers: response.headers, json: response.status === 204 ? undefined : await response.json() };
   };
   const register = async () => {
-    const registered = await request('/auth/register', 'POST', undefined, {
+    const credentials = {
       email: `${randomUUID()}@example.test`, password: randomBytes(24).toString('hex'),
-    });
-    assert.equal(registered.status, 201);
-    const cookie = registered.headers.get('set-cookie')?.split(';')[0];
-    assert(cookie?.startsWith('findback_session='), 'Registration must return a session cookie');
+    };
+    assert.equal((await request('/auth/register', 'POST', undefined, credentials)).status, 202);
+    const login = await request('/auth/login', 'POST', undefined, credentials);
+    const cookie = login.headers.get('set-cookie')?.split(';')[0];
+    assert(cookie?.startsWith('findback_session='), 'Login must return a session cookie');
     return cookie;
   };
   const owner = await register();
