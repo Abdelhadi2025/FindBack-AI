@@ -119,3 +119,24 @@ it('presents the verification requirement with a profile link and safe login ret
   expect(loginReturnUrl('/annonces/' + target.id)).toBe('/annonces/' + target.id);
   expect(loginReturnUrl('/annonces/externe')).toBeNull();
 });
+
+it('brings the selected request into view on a single-column layout', async () => {
+  setup();
+  const scroll = vi.fn();
+  const matchMedia = vi.fn((query: string) => ({ matches: query.includes('max-width') }) as MediaQueryList);
+  vi.stubGlobal('matchMedia', matchMedia);
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+  try {
+    const fixture = TestBed.createComponent(ContactRequestsPage);
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    root.querySelector<HTMLButtonElement>('.contact-row')!.click();
+    await fixture.whenStable();
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(document.activeElement).toBe(root.querySelector('.contact-detail'));
+    expect(root.querySelector('.contact-row')?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  }
+});

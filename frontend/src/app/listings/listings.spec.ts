@@ -62,7 +62,7 @@ it('shows type and French zone labels, applies catalogue filters and advances a 
   expect(page.textContent).toContain('Objet perdu');
   expect(page.textContent).toContain('Site des Lucioles');
   setValue(page, 'listing-search', ' clefs ');
-  setValue(page, 'listing-filter-type', 'LOST');
+  page.querySelector<HTMLInputElement>('#listing-filter-type-LOST')!.click();
   page.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await harness.fixture.whenStable();
   expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'LOST', q: 'clefs' }, false);
@@ -210,7 +210,7 @@ it('restores URL-driven search, filter and pagination on direct access and subse
   await harness.navigateByUrl('/annonces?q=clefs&type=LOST&page=0');
   await harness.fixture.whenStable();
   expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'LOST', q: 'clefs' }, false);
-  expect(harness.routeNativeElement?.querySelector<HTMLSelectElement>('#listing-filter-type')?.value).toBe('LOST');
+  expect(harness.routeNativeElement?.querySelector<HTMLInputElement>('#listing-filter-type-LOST')?.checked).toBe(true);
 });
 
 it('validates dates against the Paris calendar and the API minimum', () => {
@@ -232,7 +232,7 @@ it('preserves the ISO calendar day on cards and detail pages in the runtime time
   const checkDate = () => {
     const time = harness.routeNativeElement?.querySelector('time');
     expect(time?.getAttribute('datetime')).toBe(dated.eventDate);
-    expect(time?.textContent?.trim()).toBe('01/12/2026');
+    expect(time?.textContent?.trim()).toBe('1 déc. 2026');
   };
   await harness.fixture.whenStable();
   checkDate();
@@ -279,4 +279,32 @@ it('validates the publish form and submits the selected zone ID rather than coor
   }, undefined, undefined);
   expect(TestBed.inject(Router).url).toBe('/mes-annonces/' + item.id);
   expect(harness.routeNativeElement?.querySelector('[role=status]')?.textContent).toContain('publiée');
+});
+
+it('applies the type filter as soon as it changes while keeping the URL as the source of truth', async () => {
+  const api = setup();
+  const harness = await RouterTestingHarness.create('/annonces?page=3');
+  await harness.fixture.whenStable();
+  harness.routeNativeElement!.querySelector<HTMLInputElement>('#listing-filter-type-FOUND')!.click();
+  await harness.fixture.whenStable();
+  expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'FOUND', q: '' }, false);
+  expect(TestBed.inject(Router).url).toBe('/annonces?type=FOUND');
+  expect(harness.routeNativeElement?.textContent).toContain('sur 2');
+});
+
+it('keeps unsent search text in the field while changing the type of the applied query', async () => {
+  const api = setup();
+  const harness = await RouterTestingHarness.create('/annonces?q=badge&page=2');
+  const page = harness.routeNativeElement!;
+  await harness.fixture.whenStable();
+  setValue(page, 'listing-search', 'trousseau');
+  page.querySelector<HTMLInputElement>('#listing-filter-type-FOUND')!.click();
+  await harness.fixture.whenStable();
+  expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'FOUND', q: 'badge' }, false);
+  expect(TestBed.inject(Router).url).toBe('/annonces?q=badge&type=FOUND');
+  expect(page.querySelector<HTMLInputElement>('#listing-search')?.value).toBe('trousseau');
+
+  page.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await harness.fixture.whenStable();
+  expect(api.list).toHaveBeenLastCalledWith({ page: 1, type: 'FOUND', q: 'trousseau' }, false);
 });

@@ -25,10 +25,13 @@ const examples = {
       </figcaption>
       <div class="preview-stage">
         <svg class="preview-orbits" viewBox="0 0 500 310" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <g fill="none" stroke="currentColor">
-            <circle cx="250" cy="155" r="52"/><circle cx="250" cy="155" r="85"/>
-            <circle cx="250" cy="155" r="120"/><path d="M0 155h500M250 0v310" stroke-dasharray="2 8"/>
-            <circle cx="250" cy="35" r="3" fill="currentColor"/>
+          <g class="preview-rings" fill="none" stroke="currentColor">
+            <circle cx="250" cy="155" r="58"/><circle cx="250" cy="155" r="104"/>
+            <circle cx="250" cy="155" r="150" stroke-dasharray="2 7"/>
+          </g>
+          <g class="preview-paths" fill="none" stroke-linecap="round">
+            <path pathLength="1" d="M18 40C120 40 150 130 236 152"/>
+            <path pathLength="1" d="M482 270C380 270 350 180 264 158"/>
           </g>
         </svg>
         <div class="match-item lost">
@@ -52,7 +55,7 @@ const examples = {
         <fb-icon [name]="selected() === 'library' ? 'check' : 'scan'" />
         <div><strong>{{ example().result }}</strong><small>{{ example().reasons }}</small></div>
       </div>
-      <p class="sample-note">Données fictives · Résultats illustratifs</p>
+      <p class="sample-note">Données fictives · Résultat illustratif</p>
     </figure>
   `,
 })

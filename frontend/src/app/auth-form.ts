@@ -73,7 +73,12 @@ const passwordByteLimit: ValidatorFn = control =>
         <div class="auth-illustration" aria-hidden="true"><div class="auth-ring"></div><fb-icon name="mark" /></div>
         <div>
           <h2>Votre compte reste privé.</h2>
-          <p>Votre adresse e-mail est liée à votre compte et ne s’affiche pas publiquement.</p>
+          <p>Votre adresse e-mail est liée à votre compte et ne s’affiche jamais sur les annonces.</p>
+          <ul class="auth-points">
+            <li><fb-icon name="shield" /> Partage de l’adresse uniquement avec votre accord, demande par demande</li>
+            <li><fb-icon name="lock" /> Signes distinctifs et indices visibles seulement par les personnes concernées</li>
+            <li><fb-icon name="layers" /> Un seul compte pour signaler un objet perdu ou trouvé</li>
+          </ul>
         </div>
       </aside>
     </section>

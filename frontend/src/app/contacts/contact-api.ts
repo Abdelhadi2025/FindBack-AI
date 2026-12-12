@@ -6,6 +6,7 @@ import { AuthService } from '../auth.service';
 export type Direction = 'incoming' | 'outgoing';
 export type Decision = 'accept' | 'reject' | 'cancel';
 export const statusLabels = { PENDING: 'En attente', ACCEPTED: 'Acceptée', REJECTED: 'Refusée', CANCELLED: 'Annulée' };
+export const statusTones = { PENDING: 'progress', ACCEPTED: 'success', REJECTED: 'danger', CANCELLED: 'neutral' } as const;
 export interface ContactSummary {
   id: string;
   direction: Direction;

@@ -1,7 +1,10 @@
 import { Component, DestroyRef, computed, effect, inject, input, linkedSignal, model, signal } from '@angular/core';
-import { Icon } from '../ui';
+import { Icon, type IconName } from '../ui';
 
 const retryDelaysMs = [500, 1500];
+const categoryIcons: Record<string, IconName> = {
+  ELECTRONICS: 'device', KEYS: 'key', BAGS: 'bag', CLOTHING: 'shirt', DOCUMENTS: 'card', OTHER: 'case',
+};
 
 @Component({
   selector: 'fb-listing-photo',
@@ -11,13 +14,15 @@ const retryDelaysMs = [500, 1500];
     @if (visible(); as url) {
       <img [src]="url" [alt]="alt()" [loading]="lazy() ? 'lazy' : 'eager'" decoding="async" (error)="retry(url)">
     } @else {
-      <fb-icon name="case" />
+      <span class="listing-placeholder-mark"><fb-icon [name]="placeholderIcon()" /></span>
       <span>{{ source() ? 'Photo indisponible' : 'Sans photo' }}</span>
     }
   `,
 })
 export class ListingPhoto {
   readonly source = input<string | null>(null);
+  readonly category = input<string | null>(null);
+  protected readonly placeholderIcon = computed<IconName>(() => categoryIcons[this.category() ?? ''] ?? 'case');
   readonly alt = input('Photo de l’objet');
   readonly lazy = input(true);
   private readonly delivery = linkedSignal({ source: this.source, computation: () => ({ attempts: 0, failed: false }) });
@@ -54,18 +59,21 @@ const maxBytes = 5 * 1024 * 1024;
 
 @Component({
   selector: 'fb-listing-photo-input',
-  imports: [ListingPhoto],
+  imports: [ListingPhoto, Icon],
   template: `
     <div class="field listing-photo-input">
       <label [attr.for]="enabled() ? 'listing-photo-file' : null">Photo <span class="muted">(facultative)</span></label>
-      <p class="muted hint" id="listing-photo-hint">Image JPEG, PNG ou WebP de 5 Mio maximum. Les visiteurs voient la photo d’une annonce active. Évitez les documents et informations personnelles.</p>
+      <p class="muted hint" id="listing-photo-hint">JPEG, PNG ou WebP, 5 Mio maximum. La photo d’une annonce active est visible par tous : cadrez uniquement l’objet.</p>
       @if (enabled()) {
         <div class="photo-drop" [class.dragging]="dragging()" (dragover)="dragOver($event)" (dragleave)="dragging.set(false)" (drop)="drop($event)">
-          <input type="file" id="listing-photo-file" accept="image/jpeg,image/png,image/webp,.jpeg,.jpg,.png,.webp"
-            [disabled]="busy()" [attr.aria-invalid]="error() ? 'true' : null"
-            [attr.aria-describedby]="error() ? 'listing-photo-hint listing-photo-error' : 'listing-photo-hint'"
-            (change)="select($event)">
-          <p class="muted hint">Vous pouvez aussi déposer un fichier ici.</p>
+          <span class="photo-drop-icon" aria-hidden="true"><fb-icon name="image" /></span>
+          <div class="photo-drop-body">
+            <input type="file" id="listing-photo-file" accept="image/jpeg,image/png,image/webp,.jpeg,.jpg,.png,.webp"
+              [disabled]="busy()" [attr.aria-invalid]="error() ? 'true' : null"
+              [attr.aria-describedby]="error() ? 'listing-photo-hint listing-photo-error' : 'listing-photo-hint'"
+              (change)="select($event)">
+            <p class="muted hint">Ou déposez une image dans ce cadre.</p>
+          </div>
         </div>
       } @else {
         <p class="muted hint">L’envoi de photos est momentanément indisponible.</p>

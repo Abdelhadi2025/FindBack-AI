@@ -40,3 +40,78 @@ Inter est servi localement en WOFF2 variable avec une police système de secours
 - Dans une démonstration, utiliser des boutons natifs avec l’état `aria-pressed`. Un résultat mis à jour peut être annoncé avec une région de statut. Conserver un libellé visible « Démonstration » et la mention de données fictives.
 
 Les couleurs de texte et d’action visent WCAG AA. Vérifier également l’ordre de tabulation, les états d’erreur et les débordements horizontaux lors de l’ajout d’un composant.
+
+## Mission 8 — Instrument de nuit
+
+La refonte conserve les valeurs Midnight Violet ci-dessus et la seule police Inter. Elle ajoute une hiérarchie de surfaces, une échelle typographique et des composants communs. L’interface doit évoquer un instrument de précision nocturne : sobre, dense en information et lisible.
+
+### Organisation des styles
+
+`frontend/src/styles.css` importe quatre fichiers dans cet ordre :
+
+| Fichier | Contenu |
+|---|---|
+| `styles/tokens.css` | Jetons de couleur, de typographie, d’espacement, de rayon, d’ombre et de mouvement |
+| `styles/base.css` | Remise à zéro, `.wrap`, `.visually-hidden`, lien d’évitement, images clés et règle de mouvement réduit |
+| `styles/components.css` | En-tête, menu mobile, pied de page, boutons, champs, puces, panneaux, états, dialogues |
+| `styles/pages.css` | Accueil, catalogue, fiche, formulaire, rapprochements, tableau de bord, contacts, authentification |
+
+### Jetons ajoutés
+
+| Jeton | Valeur ou rôle |
+|---|---|
+| `--surface-sunken`, `--surface-1`, `--surface-2`, `--surface-3` | Échelle de surfaces, du plus enfoncé au plus élevé (`#090A13` → `#1A1930`) |
+| `--surface-selected`, `--violet-wash` | Élément sélectionné et fond d’accent discret |
+| `--success-surface`, `--danger-surface` | Fonds des retours de succès et d’erreur |
+| `--ink-2` | Texte secondaire renforcé (`#CBD5E1`) |
+| `--action`, `--action-hover`, `--on-action` | Bouton principal lavande et son texte (`#160B2E`) |
+| `--line`, `--line-strong`, `--field-line` | Séparateurs et bordure de champ (`#6B6787`, 3,68:1 sur la surface) |
+| `--criterion-visual`, `--criterion-text`, `--criterion-geography`, `--criterion-time` | Couleurs des quatre critères dans la bande de preuves |
+| `--fs-2xs` à `--fs-display`, `--fw-regular` à `--fw-bold` | Échelle typographique fluide et graisses 450, 550, 650, 750 |
+| `--s-1` à `--s-20`, `--gutter`, `--section` | Espacements sur une base de 4 px, marge latérale et rythme vertical des sections |
+| `--r-*`, `--shadow-*`, `--glow` | Rayons, ombres et halo violet |
+| `--ease-out`, `--dur-1` à `--dur-3`, `--header-h` | Courbe et durées des transitions, hauteur de l’en-tête collant |
+
+Les 24 associations texte/fond utilisées par les composants ont été vérifiées au niveau WCAG AA. Le texte d’exemple des champs atteint 5,32:1, les bordures de champ 3,68:1 et les puces au moins 7,95:1.
+
+### Losange de convergence
+
+Le losange est un élément de marque, pas un motif décoratif. Il apparaît uniquement :
+
+- dans la marque et l’illustration de l’accueil ;
+- comme repère de la page courante dans la navigation ;
+- comme pastille numérotée des étapes et du rang d’un rapprochement ;
+- dans les badges de type : losange vide pour un objet perdu, plein pour un objet trouvé.
+
+Ne pas l’utiliser comme puce de liste ordinaire, comme fond répété ou sur un bouton.
+
+### Composants communs
+
+- **En-tête.** L’en-tête collant (`.site-header`) contient la marque, la navigation et le bouton « Publier », toujours visible. Sous 48 rem, la navigation passe dans un menu (`#site-menu`) ouvert par `.menu-toggle`, avec `aria-expanded` et `aria-controls`. Échap le ferme et rend le focus au bouton. Une navigation ou le passage au mode bureau le ferme aussi.
+- **Navigation de l’espace personnel.** `fb-space-nav` relie le tableau de bord, Mes annonces, les demandes de contact et le profil. Elle reste horizontale et défile sur mobile, avec un fondu sur le bord.
+- **Puces de statut.** `fb-status-chip` porte la classe `.chip` et un `data-tone` : `neutral`, `progress`, `success`, `danger` ou `accent`. Le texte suffit à comprendre le statut, la couleur ne fait que le renforcer. Les statuts des demandes de contact passent par `statusTones` et ceux de l’analyse par `analysisChip()`.
+- **Contrôle segmenté.** `.segmented` regroupe des boutons radio natifs (filtre par type) ou des boutons avec `aria-pressed` (reçues et envoyées). Un changement de type applique le filtre immédiatement à la recherche en cours. Le texte en cours de saisie reste dans le champ jusqu’à l’envoi du formulaire.
+- **Cartes de choix.** `.choice-cards` présente le type d’annonce sous forme de deux radios de grande taille dans le formulaire.
+- **Sections de formulaire.** `fieldset.form-section` regroupe les champs avec une légende visible. Les champs gardent leur libellé au-dessus, leurs aides et leurs erreurs.
+- **États.** `.state` et `.state-mark` couvrent les états vides, d’erreur et de chargement. `.skeleton` affiche un chargement scintillant. `.feedback.success` et `.feedback.error` accompagnent toujours un texte explicite.
+- **Formats français.** Les tubes `frNumber`, `frDay` et `calendarDate` utilisent `Intl` ou une table fixe. Ils n’ajoutent pas de données de locale Angular au bundle initial.
+
+### Bande de preuves
+
+`fb-evidence-strip` représente un score de rapprochement sur une échelle de 0 à 100. Elle doit rester fidèle aux valeurs de l’API :
+
+- `completeness` est la somme des poids de base des critères disponibles (visuel 30, texte 25, géographie 35, temps 10).
+- `weights` sont les poids renormalisés sur ces critères, de somme 1.
+- La part d’un critère sur l’échelle vaut `weight × completeness`.
+- La part hachurée vaut `100 − completeness` et nomme les critères absents.
+- La contribution d’un critère au score vaut `weight × score`.
+
+La similarité (le score) et la complétude sont affichées séparément. La barre occupe toute l’échelle. Les séparateurs sont dessinés à l’intérieur des segments. La barre est masquée aux lecteurs d’écran. La légende distingue la part de base et le poids effectif pour chaque critère, par exemple « Texte : 81 / 100, part de base 25 %, poids effectif 35,7 % ». La démonstration de l’accueil calcule ses exemples avec la même formule et porte la mention « Démonstration ».
+
+### Mouvement
+
+Les entrées de page, l’orbite et le tracé des trajectoires de l’illustration sont courts et ne se répètent pas. Avec `prefers-reduced-motion: reduce`, toutes les animations et transitions sont ramenées à 1 ms et à une seule itération.
+
+### Responsive
+
+Les mises en page sont conçues pour 375, 768, 1024 et 1440 px. Les points de rupture sont à 64, 48 et 36 rem. Sur mobile, la fiche passe sur une colonne et le détail d’une demande de contact défile jusqu’à l’écran et reçoit le focus. La pagination ne passe pas à la ligne. Aucun débordement horizontal n’est toléré.

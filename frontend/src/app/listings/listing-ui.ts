@@ -4,10 +4,17 @@ import { Icon } from '../ui';
 import { listingLabel, listingPhotoUrl, type Listing, type ListingOptions, type ListingType } from './listing-api';
 import { ListingPhoto } from './listing-photo';
 
+const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+/** Formats an ISO civil date without time zone conversion: numeric (01/12/2026) or long (1 déc. 2026). */
 @Pipe({ name: 'calendarDate' })
 export class CalendarDate implements PipeTransform {
-  transform(value: string) {
+  transform(value: string, format: 'numeric' | 'long' = 'numeric') {
     const [year, month, day] = value.split('-');
+    if (format === 'long') {
+      const name = months[Number(month) - 1];
+      if (name) return `${Number(day)} ${name} ${year}`;
+    }
     return `${day}/${month}/${year}`;
   }
 }
@@ -29,7 +36,7 @@ export class ListingTypeBadge {
   imports: [CalendarDate, RouterLink, Icon, ListingTypeBadge, ListingPhoto],
   template: `
     <article class="panel listing-card">
-      <fb-listing-photo [source]="photo()" [alt]="'Photo de l’objet : ' + listing().title" />
+      <fb-listing-photo [source]="photo()" [category]="listing().category" [alt]="'Photo de l’objet : ' + listing().title" />
       <div class="listing-card-content">
         <div class="listing-tags">
           <fb-listing-type [type]="listing().type" />
@@ -39,7 +46,7 @@ export class ListingTypeBadge {
         <p class="muted listing-excerpt">{{ listing().description }}</p>
         <div class="listing-card-meta">
           <span><fb-icon name="pin" /> {{ zone() }}</span>
-          <time [attr.datetime]="listing().eventDate">{{ listing().eventDate | calendarDate }}</time>
+          <span><fb-icon name="calendar" /> <time [attr.datetime]="listing().eventDate">{{ listing().eventDate | calendarDate:'long' }}</time></span>
         </div>
       </div>
     </article>
@@ -59,7 +66,13 @@ export class ListingCard {
     <div [class.listing-grid]="cards()" role="status" aria-label="Chargement des annonces">
       @for (_ of placeholders(); track $index) {
         <div class="panel listing-skeleton" aria-hidden="true">
-          <div class="skeleton-wide"></div><div class="skeleton-line"></div><div class="skeleton-line"></div>
+          @if (cards()) { <div class="skeleton skeleton-media"></div> }
+          <div class="skeleton-body">
+            <div class="skeleton skeleton-line short"></div>
+            <div class="skeleton skeleton-line title"></div>
+            <div class="skeleton skeleton-line"></div>
+            <div class="skeleton skeleton-line"></div>
+          </div>
         </div>
       }
     </div>

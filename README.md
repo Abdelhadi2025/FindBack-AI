@@ -278,3 +278,14 @@ L’adresse d’un participant est communiquée à l’autre uniquement si la de
 | POST /:id/cancel | Annulation de l’expéditeur |
 
 MongoDB crée les index de contact au démarrage. Aucun service supplémentaire ni notification e-mail n’est nécessaire. Les écritures utilisent la session et l’origine existantes. Lorsque EMAIL_VERIFICATION_REQUIRED reste à false, les comptes existants peuvent utiliser le contact sans changer leur statut de vérification. La limite est de cinq envois réussis par heure glissante, vingt demandes sortantes en attente et 24 heures avant un renvoi sur la même paire après un refus ou une annulation. Une clôture ou une suppression annule les demandes en attente et interrompt le partage d’e-mail des demandes acceptées. L’historique privé reste accessible aux participants. Une adresse déjà lue peut avoir été copiée.
+
+## Mission 8 — Refonte de l’interface
+
+L’interface garde l’identité Midnight Violet, la police Inter et l’ensemble des parcours existants. Aucune route, API ni logique serveur n’a changé. Les styles globaux sont répartis dans `frontend/src/styles/` (jetons, base, composants, pages) et importés par `frontend/src/styles.css`. Les règles, les jetons et la sémantique de la bande de preuves sont décrits dans `DESIGN_SYSTEM.md`.
+
+- **Navigation.** L’en-tête collant affiche le bouton « Publier » sur toutes les tailles d’écran. Sous 768 px, les liens passent dans un menu accessible au clavier. Le pied de page est commun à toutes les pages. Les pages personnelles partagent la navigation « Mon espace ».
+- **Rapprochements.** Chaque résultat affiche séparément la similarité sur 100 et la complétude. La bande de preuves répartit l’échelle selon les parts de base et hachure la part des critères absents. La légende indique aussi les poids effectifs utilisés pour calculer la similarité. Ces valeurs proviennent des scores, des poids et de la complétude renvoyés par l’API. Les photos des annonces candidates ne sont pas affichées, car l’API de rapprochement ne les fournit pas.
+- **Tableau de bord.** Il réutilise les routes de lecture existantes (`GET /api/listings/mine` et `GET /api/contact-requests?direction=incoming`). Il affiche le total renvoyé par le serveur et les quatre éléments les plus récents. En cas d’erreur, il propose de réessayer.
+- **Formats.** Les nombres et les dates utilisent `Intl` en français à travers les tubes `frNumber`, `frDay` et `calendarDate`, sans données de locale Angular.
+
+Le seuil d’avertissement du budget initial dans `frontend/angular.json` est de 540 kB. Le seuil d’erreur reste à 1 MB. Le bundle initial pèse environ 526 kB bruts et 135 kB transférés.

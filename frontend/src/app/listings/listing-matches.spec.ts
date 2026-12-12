@@ -16,7 +16,7 @@ const completed: ListingMatches = {
   analysis: { state: 'COMPLETED', canRetry: false },
   matches: [{
     listing: { id: candidate, title: 'Porte-clés violet', type: 'FOUND', zoneLabel: 'Site des Lucioles', eventDate: '2024-02-29' },
-    score: 88.4, completeness: 70, text: 81, geography: 91, time: 87, visual: null, distanceKm: 0.9, daysElapsed: 1,
+    score: 86.85714285714286, completeness: 70, text: 81, geography: 91, time: 87, visual: null, distanceKm: 0.9, daysElapsed: 1,
     weights: { text: 25 / 70, geography: 0.5, time: 10 / 70, visual: 0 },
   }],
 };
@@ -41,7 +41,7 @@ it('presents the actual criteria, availability and public candidate link separat
   await harness.fixture.whenStable();
   const page = harness.routeNativeElement!;
   expect(page.querySelector('h1')?.textContent).toBe('Rapprochements');
-  expect(page.querySelector('ol')?.textContent).toContain('88,4 / 100');
+  expect(page.querySelector('ol')?.textContent).toContain('86,9 / 100');
   expect(page.textContent).toContain('Complétude 70 %');
   expect(page.textContent).toContain('La propriété de l’objet reste à confirmer');
   expect(page.querySelector('details dl')?.textContent).toContain('Éléments visuels insuffisants · photo absente ou analyse indisponible');
@@ -58,7 +58,7 @@ it('explains insufficient visual evidence and displays the remaining normalized 
   await harness.fixture.whenStable();
   const page = harness.routeNativeElement!;
   expect(page.querySelector('details dl')?.textContent).toContain('Éléments visuels insuffisants · moins de trois attributs comparables');
-  expect(page.querySelector('details dl')?.textContent).toContain('poids 50 %');
+  expect(page.querySelector('details dl')?.textContent).toContain('poids effectif 50 %');
   expect(page.textContent).toContain('Complétude 70 %');
 });
 
@@ -66,14 +66,14 @@ it('labels weak and unpictured results while keeping their similarity and rankin
   setup(of({ ...completed, matches: [
     { ...completed.matches[0], rankingScore: 82, rankingEvidence: 'DISTINCTIVE_DETAILS_LIMITED' },
     { ...completed.matches[0], listing: { ...completed.matches[0].listing, id: '000000000000000000000003' },
-      rankingScore: 88.4, rankingEvidence: 'NO_COMPARABLE_VISUAL' },
+      rankingScore: completed.matches[0].score, rankingEvidence: 'NO_COMPARABLE_VISUAL' },
   ] }));
   const harness = await RouterTestingHarness.create(path);
   await harness.fixture.whenStable();
-  const cards = harness.routeNativeElement!.querySelectorAll('li');
+  const cards = harness.routeNativeElement!.querySelectorAll('ol > li');
   expect(cards[0].textContent).toContain('À vérifier · détails distinctifs insuffisants');
   expect(cards[0].textContent).toContain('Score de classement82 / 100');
-  expect(cards[0].textContent).toContain('Similarité88,4 / 100');
+  expect(cards[0].textContent).toContain('Similarité86,9 / 100');
   expect(cards[1].textContent).toContain('À vérifier · photo absente ou éléments visuels insuffisants');
   expect(cards[1].textContent).not.toContain('Score de classement');
 });
