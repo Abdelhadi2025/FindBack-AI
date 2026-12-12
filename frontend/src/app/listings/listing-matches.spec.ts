@@ -62,6 +62,22 @@ it('explains insufficient visual evidence and displays the remaining normalized 
   expect(page.textContent).toContain('Complétude 70 %');
 });
 
+it('labels weak and unpictured results while keeping their similarity and ranking values distinct', async () => {
+  setup(of({ ...completed, matches: [
+    { ...completed.matches[0], rankingScore: 82, rankingEvidence: 'DISTINCTIVE_DETAILS_LIMITED' },
+    { ...completed.matches[0], listing: { ...completed.matches[0].listing, id: '000000000000000000000003' },
+      rankingScore: 88.4, rankingEvidence: 'NO_COMPARABLE_VISUAL' },
+  ] }));
+  const harness = await RouterTestingHarness.create(path);
+  await harness.fixture.whenStable();
+  const cards = harness.routeNativeElement!.querySelectorAll('li');
+  expect(cards[0].textContent).toContain('À vérifier · détails distinctifs insuffisants');
+  expect(cards[0].textContent).toContain('Score de classement82 / 100');
+  expect(cards[0].textContent).toContain('Similarité88,4 / 100');
+  expect(cards[1].textContent).toContain('À vérifier · photo absente ou éléments visuels insuffisants');
+  expect(cards[1].textContent).not.toContain('Score de classement');
+});
+
 it('explains visual evidence and requires a separate action with a privacy notice to retry a photo', async () => {
   const visual = { ...completed, photoAnalysis: { state: 'FAILED', canRetry: true } as const, matches: [{
     ...completed.matches[0], visual: 75, visualEvidence: { matched: 3, compared: 4 },
@@ -81,6 +97,22 @@ it('explains visual evidence and requires a separate action with a privacy notic
   await harness.fixture.whenStable();
   expect(api.retryPhotoAnalysis).toHaveBeenCalledWith(id);
   expect(api.retryAnalysis).not.toHaveBeenCalled();
+});
+
+it('offers the owner a correction link and explains object similarity independently from completeness', async () => {
+  const api = setup(of({ ...completed, source: { ...completed.source, objectWarning: 'TEXT_PHOTO_CONFLICT' },
+    photoAnalysis: { state: 'COMPLETED', canRetry: false, canUpgrade: true },
+    matches: [{ ...completed.matches[0], objectScore: 81 }] }));
+  const harness = await RouterTestingHarness.create(path);
+  await harness.fixture.whenStable();
+  const page = harness.routeNativeElement!;
+  expect(page.querySelector(`a[href="/mes-annonces/${id}/modifier"]`)?.textContent).toBe('Modifier mon annonce');
+  expect(page.textContent).toContain('Le texte et la photo semblent décrire des types d’objets différents');
+  expect(page.textContent).toContain('Similarité de l’objet81 / 100 · texte seul');
+  expect(page.textContent).toContain('Complétude 70 %');
+  [...page.querySelectorAll('button')].find(button => button.textContent?.includes('Préciser le type d’objet'))?.click();
+  await harness.fixture.whenStable();
+  expect(api.retryPhotoAnalysis).toHaveBeenCalledWith(id);
 });
 
 it('offers a retry only for eligible analysis, reloads the ranking and renders a genuine empty state', async () => {

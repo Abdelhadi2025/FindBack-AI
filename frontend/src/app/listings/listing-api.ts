@@ -41,14 +41,18 @@ export interface RankedMatch {
   time: number;
   visual: number | null;
   visualEvidence?: { compared: number; matched: number };
+  objectScore?: number;
+  weightedVisual?: true;
+  rankingScore?: number;
+  rankingEvidence?: 'DISTINCTIVE_DETAILS_LIMITED' | 'NO_COMPARABLE_VISUAL';
   distanceKm: number | null;
   daysElapsed: number;
   weights: { text: number; geography: number; time: number; visual: number };
 }
 export interface ListingMatches {
-  source: { id: string; title: string; type: ListingType };
+  source: { id: string; title: string; type: ListingType; objectWarning?: 'TEXT_PHOTO_CONFLICT' };
   analysis: AnalysisStatus<TextAnalysisState>;
-  photoAnalysis?: AnalysisStatus<PhotoAnalysisState>;
+  photoAnalysis?: AnalysisStatus<PhotoAnalysisState> & { canUpgrade?: boolean };
   matches: RankedMatch[];
 }
 

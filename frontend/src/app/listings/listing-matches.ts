@@ -52,6 +52,13 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
           <button type="button" class="button secondary" (click)="refresh()">Réessayer</button>
         </div>
       } @else if (data.value(); as result) {
+        @if (result.source.objectWarning === 'TEXT_PHOTO_CONFLICT') {
+          <div class="panel listing-feedback" role="status">
+            <h2>Vérifiez le type d’objet</h2>
+            <p class="muted">Le texte et la photo semblent décrire des types d’objets différents. Vérifiez le titre, la catégorie ou la photo.</p>
+            <a class="button secondary" [routerLink]="['/mes-annonces', result.source.id, 'modifier']">Modifier mon annonce</a>
+          </div>
+        }
         <div class="panel match-analysis">
           <div>
             <h2>Analyse du texte</h2>
@@ -89,18 +96,18 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
                   {{ photoStatuses[photo.state] }}
                 }
               </p>
-              @if (photo.canRetry) {
+              @if (photo.canRetry || photo.canUpgrade) {
                 <p class="muted">En lançant l’analyse, vous envoyez la photo sans métadonnées à OpenAI.
                   Vérifiez qu’elle montre uniquement l’objet et ne contient aucune donnée personnelle.</p>
               } @else if (photo.state === 'FAILED') {
                 <p class="muted">La limite de relances pour cette photo est atteinte.</p>
               }
             </div>
-            @if (photo.canRetry) {
+            @if (photo.canRetry || photo.canUpgrade) {
               <div class="listing-controls">
                 <button type="button" class="button secondary" [disabled]="retrying() || data.isLoading()"
                   (click)="retry(result.source.id, true)">
-                  {{ photo.state === 'FAILED' ? 'Relancer l’analyse de la photo' : 'Analyser la photo' }}
+                  {{ photo.canUpgrade ? 'Préciser le type d’objet' : photo.state === 'FAILED' ? 'Relancer l’analyse de la photo' : 'Analyser la photo' }}
                 </button>
               </div>
             }
@@ -114,7 +121,7 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
               <div class="panel listing-feedback"><h2>Aucun rapprochement pour le moment</h2>
                 <p class="muted">Vous pouvez revenir après la publication de nouvelles annonces.</p></div>
             } @else {
-              <ol class="match-list" aria-label="Correspondances potentielles, de la plus proche à la moins proche">
+              <ol class="match-list" aria-label="Correspondances potentielles dans l’ordre du classement">
                 @for (match of result.matches; track match.listing.id) {
                   <li class="panel match-card">
                     <div class="match-card-header">
@@ -122,6 +129,10 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
                         <fb-listing-type [type]="match.listing.type" />
                         <h2><a [routerLink]="['/annonces', match.listing.id]">{{ match.listing.title }}</a></h2>
                         <p class="muted">{{ match.listing.zoneLabel ?? 'Zone non renseignée' }} · {{ match.listing.eventDate | calendarDate }}</p>
+                        @if (match.rankingEvidence) {
+                          <p><strong>À vérifier</strong><span class="muted"> · {{ match.rankingEvidence === 'NO_COMPARABLE_VISUAL'
+                            ? 'photo absente ou éléments visuels insuffisants' : 'détails distinctifs insuffisants' }}</span></p>
+                        }
                       </div>
                       <div class="match-score">
                         <span>Similarité</span><strong>{{ match.score | number:'1.0-1' }} / 100</strong>
@@ -131,6 +142,12 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
                     <details class="match-evidence">
                       <summary>Détail du score</summary>
                       <dl>
+                        @if (match.rankingScore !== undefined && match.rankingScore !== match.score) {
+                          <div><dt>Score de classement</dt><dd>{{ match.rankingScore | number:'1.0-1' }} / 100 · détails visuels pris en compte</dd></div>
+                        }
+                        @if (match.objectScore !== undefined) {
+                          <div><dt>Similarité de l’objet</dt><dd>{{ match.objectScore | number:'1.0-1' }} / 100 · {{ match.visual === null ? 'texte seul' : 'texte et photo' }}</dd></div>
+                        }
                         <div><dt>Texte</dt><dd>{{ match.text | number:'1.0-1' }} / 100 · poids {{ match.weights.text * 100 | number:'1.0-2' }} %</dd></div>
                         <div><dt>Distance approximative</dt><dd>
                           @if (match.distanceKm !== null) {
@@ -144,6 +161,7 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
                             @if (match.visualEvidence; as evidence) {
                               · {{ evidence.matched }} critères concordants sur {{ evidence.compared }} comparables
                             }
+                            @if (match.weightedVisual) { · critères pondérés }
                           } @else if (match.visualEvidence) {
                             Éléments visuels insuffisants · moins de trois attributs comparables
                           } @else {

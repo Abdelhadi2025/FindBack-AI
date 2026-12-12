@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scoreMatch, type MatchInput } from './matching-score.js';
-import { compareVisual, openAIAnalyzePhoto, readVisualConfig, validatedVisual, VisualError, visualModel } from './visual-analysis.js';
+import { compareVisual, openAIAnalyzePhoto, readVisualConfig, validatedCurrentVisual, validatedVisual, VisualError, visualModel } from './visual-analysis.js';
 
 const unknown = { category: null, colors: null, brand: null, shape: null, material: null, patterns: null, features: null };
 const sampleAttributes = { ...unknown, category: 'bag', colors: ['blue', 'black'], shape: 'rectangular', material: 'fabric' };
+const currentAttributes = { ...sampleAttributes, objectSubtype: 'laptop_sleeve', observability: 'clear' };
 
 test('visual provider is opt-in and uses the pinned structured request with no client content except the image', async () => {
   const config = readVisualConfig({ OPENAI_VISUAL_API_KEY: 'test-credential' });
@@ -22,13 +23,15 @@ test('visual provider is opt-in and uses the pinned structured request with no c
     assert.equal(body.max_output_tokens, 512);
     assert.match(body.instructions, /untrusted data/i);
     assert.equal(body.text.format.strict, true);
+    assert(body.text.format.schema.required.includes('objectSubtype'));
+    assert(body.text.format.schema.required.includes('observability'));
     assert.deepEqual(body.input, [{ role: 'user', content: [
       { type: 'input_image', detail: 'high', image_url: 'data:image/webp;base64,AA==' },
     ] }]);
     return Response.json({ model: visualModel, status: 'completed',
-      output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(sampleAttributes) }] }] });
+      output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(currentAttributes) }] }] });
   });
-  assert.deepEqual(await analyze(Buffer.from([0])), { ...sampleAttributes, colors: ['black', 'blue'] });
+  assert.deepEqual(await analyze(Buffer.from([0])), { ...currentAttributes, colors: ['black', 'blue'] });
 });
 
 test('malformed, incomplete, refused and oversized visual responses are rejected', async () => {
@@ -40,6 +43,8 @@ test('malformed, incomplete, refused and oversized visual responses are rejected
       output: [{ type: 'message', content: [{ type: 'output_text', text: [JSON.stringify(sampleAttributes)] }] }] }),
     Response.json({ model: visualModel, status: 'completed',
       output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ ...sampleAttributes, brand: 'personal text' }) }] }] }),
+    Response.json({ model: visualModel, status: 'completed',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(sampleAttributes) }] }] }),
   ];
   for (const response of responses) {
     await assert.rejects(openAIAnalyzePhoto('test-credential', async () => response)(Buffer.from([0])),
@@ -50,6 +55,22 @@ test('malformed, incomplete, refused and oversized visual responses are rejected
   assert.equal(validatedVisual({ ...sampleAttributes, colors: [] }), null);
   assert.equal(validatedVisual({ ...sampleAttributes, colors: Array(1) }), null);
   assert.equal(validatedVisual({ ...sampleAttributes, extraneous: 'hidden text' }), null);
+});
+
+test('accepts legacy fields only through the compatible validator and bounds v2 object evidence', () => {
+  assert(validatedVisual(sampleAttributes));
+  assert.equal(validatedCurrentVisual(sampleAttributes), null);
+  assert.equal(validatedCurrentVisual({ ...currentAttributes, objectSubtype: 'arbitrary text' }), null);
+  assert.equal(validatedCurrentVisual({ ...currentAttributes, observability: 'multiple' }), null);
+  assert(validatedCurrentVisual({ ...unknown, objectSubtype: null, observability: 'multiple' }));
+  assert(validatedCurrentVisual({ ...currentAttributes, observability: 'partial' }));
+});
+
+test('partial set overlap is available for evaluation without turning partial matches into exact matches', () => {
+  const left = validatedVisual(sampleAttributes)!;
+  const right = validatedVisual({ ...sampleAttributes, colors: ['blue', 'white'] })!;
+  assert.deepEqual(compareVisual(left, right), { compared: 4, matched: 3, score: 75 });
+  assert.deepEqual(compareVisual(left, right, undefined, true), { compared: 4, matched: 3, score: 100 * (3 + 1 / 3) / 4 });
 });
 
 test('unknowns and sparse evidence do not lift a score, and real differences can yield zero', () => {

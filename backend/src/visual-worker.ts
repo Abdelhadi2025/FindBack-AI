@@ -6,7 +6,7 @@ import { currentVisualInput } from './listing-service.js';
 import { claimPhotoProcessing, maxPhotoBytes } from './photo-image.js';
 import type { PhotoStorage } from './photo-service.js';
 import { acquireVisual, releaseVisual, reserveVisualCall, saveVisual, VisualCache } from './visual-store.js';
-import { maxVisionImageBytes, validatedVisual, VisualError, visualIdentity, visualTimeoutMs,
+import { legacyVisualIdentity, maxVisionImageBytes, validatedCurrentVisual, validatedVisual, VisualError, visualIdentity, visualTimeoutMs,
   type AnalyzePhoto, type readVisualConfig, type VisualAttributes } from './visual-analysis.js';
 
 const maxAttempts = 3;
@@ -84,7 +84,7 @@ export function createVisualWorker(config: ReturnType<typeof readVisualConfig>, 
       const key = `${visualIdentity}:${row.photo.sha256 ?? loaded?.hash}`;
       const cached = await acquireVisual(key, runId, now());
       if ('attributes' in cached && cached.attributes !== undefined) {
-        const attributes = validatedVisual(cached.attributes);
+        const attributes = validatedCurrentVisual(cached.attributes);
         if (attributes) await complete(attributes);
         else await fail();
         return true;
@@ -129,7 +129,7 @@ export function createVisualWorker(config: ReturnType<typeof readVisualConfig>, 
         await defer(new Date(now().getTime() + 5_000));
         return true;
       }
-      const attributes = validatedVisual(await analyze(image));
+      const attributes = validatedCurrentVisual(await analyze(image));
       if (!attributes) throw new VisualError(false);
       if ((await complete(attributes)).matchedCount) await saveVisual(key, runId, attributes, now());
       return true;
@@ -152,9 +152,13 @@ export function createVisualWorker(config: ReturnType<typeof readVisualConfig>, 
 
 export function currentVisual(row: { visualAnalysis?: VisualAnalysis; visualInputVersion?: number; photo?: object }) {
   const analysis = row.visualAnalysis;
-  if (!row.photo || analysis?.state !== 'COMPLETED' || analysis.model !== visualIdentity ||
+  if (!row.photo || analysis?.state !== 'COMPLETED' ||
       analysis.version !== (row.visualInputVersion ?? 0)) return undefined;
-  return validatedVisual(analysis.attributes) ?? undefined;
+  if (analysis.model === visualIdentity) return validatedCurrentVisual(analysis.attributes) ?? undefined;
+  if (analysis.model === legacyVisualIdentity) {
+    const attributes = validatedVisual(analysis.attributes);
+    if (attributes && !attributes.observability) return attributes;
+  }
 }
 
 export function visualStatus(row: { status: string; photo?: object; visualAnalysis?: VisualAnalysis; visualInputVersion?: number }, ready: boolean) {
@@ -162,7 +166,9 @@ export function visualStatus(row: { status: string; photo?: object; visualAnalys
     ({ state, canRetry });
   if (row.status !== 'ACTIVE') return status('CLOSED');
   if (!row.photo) return status('NO_PHOTO');
-  if (currentVisual(row)) return status('COMPLETED');
+  if (currentVisual(row)) {
+    return { ...status('COMPLETED'), ...(ready && row.visualAnalysis?.model === legacyVisualIdentity && { canUpgrade: true as const }) };
+  }
   if (!ready) return status('UNAVAILABLE');
   const analysis = row.visualAnalysis;
   if (!analysis || analysis.state === 'COMPLETED') return status('NOT_REQUESTED', true);
@@ -185,7 +191,7 @@ export async function retryVisual(id: string, owner: string, ready: boolean) {
   else if (analysis.state === 'FAILED' && analysis.manualRetries < maxManualRetries) {
     Object.assign(filter, { 'visualAnalysis.state': 'FAILED', 'visualAnalysis.manualRetries': analysis.manualRetries });
     fresh.manualRetries = analysis.manualRetries + 1;
-  } else if (analysis.state === 'COMPLETED' && !currentVisual(row)) {
+  } else if (analysis.state === 'COMPLETED' && (analysis.model === legacyVisualIdentity || !currentVisual(row))) {
     Object.assign(filter, { 'visualAnalysis.state': 'COMPLETED', 'visualAnalysis.model': analysis.model, 'visualAnalysis.version': analysis.version });
   } else return 'CONFLICT';
   const updated = await Listing.updateOne(filter, { $set: { visualAnalysis: fresh } }, { maxTimeMS: queryDeadlineMs });

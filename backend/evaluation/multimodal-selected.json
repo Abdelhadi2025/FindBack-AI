@@ -1,0 +1,9 @@
+{
+  "minima": { "textMinimum": 50, "overallMinimum": 60 },
+  "policy": {
+    "categoryGate": true,
+    "objectMinimum": 58,
+    "visualWeights": { "category": 1, "shape": 1, "material": 2, "brand": 3, "colors": 1, "patterns": 1, "features": 3 }
+  },
+  "profile": "diagnostic"
+}

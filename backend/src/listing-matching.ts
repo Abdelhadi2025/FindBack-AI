@@ -4,7 +4,8 @@ import { Listing, pendingTextAnalysis, queryDeadlineMs, type TextAnalysis } from
 import { currentTextInput } from './listing-service.js';
 import { EmbeddingError, embeddingIdentity, embeddingTimeoutMs, publicEmbeddingInput, validEmbedding, type Embed } from './embeddings.js';
 import { acquireEmbedding, EmbeddingBudget, EmbeddingCache, leaseMs, nextUtcDay, releaseEmbedding, reserveEmbeddingCall, saveEmbedding } from './embedding-store.js';
-import { rankMatches, type MatchInput } from './matching-score.js';
+import { detailRankingPolicy, rankMatches, type MatchInput } from './matching-score.js';
+import { assessObject } from './object-taxonomy.js';
 import { currentVisual, retryVisual, visualStatus } from './visual-worker.js';
 
 const maxAttempts = 3;
@@ -115,10 +116,13 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
   }
 
   async function get(id: string, owner: string) {
-    const row = await Listing.findOne({ _id: id, owner }).select(`${matchingFields} photo.width visualInputVersion visualAnalysis`)
+    const row = await Listing.findOne({ _id: id, owner }).select(`${matchingFields} description photo.width visualInputVersion visualAnalysis`)
       .maxTimeMS(queryDeadlineMs).lean();
     if (!row) return null;
-    const source = { id, title: row.title, type: row.type };
+    const visualAttributes = visual.enabled ? currentVisual(row) : undefined;
+    const object = assessObject(row.title, row.description, visualAttributes);
+    const source = { id, title: row.title, type: row.type,
+      ...(object.conflict && { objectWarning: 'TEXT_PHOTO_CONFLICT' as const }) };
     const photoAnalysis = visualStatus(visual.enabled ? row : { ...row, visualAnalysis: undefined }, visual.ready());
     const status = (state: TextAnalysis['state'] | 'CLOSED' | 'UNAVAILABLE' | 'NOT_REQUESTED', canRetry = false) =>
       ({ source, analysis: { state, canRetry }, photoAnalysis, matches: [] });
@@ -142,20 +146,21 @@ export function createListingMatching(config: Pick<MatchingConfig, 'textMinimum'
       status: 'ACTIVE', owner: { $ne: owner }, type: lost ? 'FOUND' : 'LOST',
       eventDate: lost ? { $gte: row.eventDate } : { $lte: row.eventDate },
       'textAnalysis.state': 'COMPLETED', 'textAnalysis.model': embeddingIdentity,
-    }).select(visual.enabled ? `${matchingFields} photo.width visualInputVersion visualAnalysis` : matchingFields)
+    }).select(`${matchingFields} description${visual.enabled ? ' photo.width visualInputVersion visualAnalysis' : ''}`)
       .sort({ eventDate: order, _id: order }).limit(candidateLimit).maxTimeMS(queryDeadlineMs).lean();
 
-    const toInput = (listing: typeof row, vector: number[]) => ({
+    const toInput = (listing: typeof row, vector: number[],
+      attributes = visual.enabled ? currentVisual(listing) : undefined, assessment = assessObject(listing.title, listing.description, attributes)) => ({
       id: listing._id.toHexString(), owner: listing.owner.toHexString(), type: listing.type, status: listing.status,
       eventDate: listing.eventDate, location: zones.get(listing.zoneId), vector,
-      visualAttributes: visual.enabled ? currentVisual(listing) : undefined,
+      visualAttributes: attributes, object: assessment,
       title: listing.title, zoneId: listing.zoneId,
     });
     const inputs = candidates.flatMap(candidate => {
       const vector = current(candidate);
       return vector ? [toInput(candidate, vector)] : [];
     });
-    const matches = rankMatches(toInput(row, vector), inputs, config).map(({ candidate, ...evidence }) => ({
+    const matches = rankMatches(toInput(row, vector, visualAttributes, object), inputs, config, detailRankingPolicy).map(({ candidate, ...evidence }) => ({
       listing: { id: candidate.id, type: candidate.type, title: candidate.title, zoneId: candidate.zoneId,
         zoneLabel: campusZones.find(zone => zone.id === candidate.zoneId)?.label ?? null, eventDate: candidate.eventDate },
       ...evidence,

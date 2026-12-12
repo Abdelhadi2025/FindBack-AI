@@ -14,7 +14,7 @@ import { createListingMatching, prepareMatchingIndexes } from './listing-matchin
 import { createListingService } from './listing-service.js';
 import { createPhotoService } from './photo-service.js';
 import { mongoUsers, User } from './user.js';
-import { readVisualConfig, validatedVisual, VisualError, visualIdentity } from './visual-analysis.js';
+import { legacyVisualIdentity, readVisualConfig, validatedCurrentVisual, VisualError, visualIdentity } from './visual-analysis.js';
 import { acquireVisual, prepareVisualIndexes, VisualBudget, VisualCache, reserveVisualCall, saveVisual } from './visual-store.js';
 import { createVisualWorker } from './visual-worker.js';
 
@@ -98,8 +98,8 @@ test('visual analysis uses the real photo lifecycle, private routes, budget, cac
       assert.equal((await request(item.path + '/photo', 'PUT', item.cookie, buffer)).status, 200);
     };
     const view = (item: Fixture) => request(item.mine + '/matches', 'GET', item.cookie);
-    const attributes = validatedVisual({ category: 'bag', colors: ['blue'], shape: 'rectangular', material: 'fabric',
-      brand: null, patterns: null, features: ['zipper'] })!;
+    const attributes = validatedCurrentVisual({ category: 'bag', colors: ['blue'], shape: 'rectangular', material: 'fabric',
+      brand: null, patterns: null, features: ['zipper'], objectSubtype: 'bag', observability: 'clear' })!;
     let clock = Date.now() + 2_000, calls = 0, reject = false;
     let hold: Promise<void> | undefined, arrived: (() => void) | undefined;
     const config = { ...readVisualConfig({}), callsPerDay: 30, callsPerAccountPerDay: 20, dailyBudgetMicros: 120_000 };
@@ -242,6 +242,37 @@ test('visual analysis uses the real photo lifecycle, private routes, budget, cac
       await guarded.runOnce();
       assert.equal(calls, beforeVerification + 1);
       assert.equal((await view(item)).json.photoAnalysis.state, 'COMPLETED');
+    });
+    await context.test('current v2 conflicts are owner-only and legacy evidence is usable until explicitly upgraded', async () => {
+      const { objectSubtype: _subtype, observability: _observability, ...legacy } = attributes;
+      const record = await Listing.findById(source.id).select('visualInputVersion visualAnalysis').lean();
+      assert(record?.visualAnalysis);
+      const write = (item: Fixture, model: string, value: object, version: number) => Listing.updateOne({ _id: item.id },
+        { $set: { title: 'Veste noire', description: 'Objet trouvé près de l’entrée',
+          visualAnalysis: { state: 'COMPLETED', model, version, attempts: 1, manualRetries: 0, attributes: value } } });
+      await write(source, legacyVisualIdentity, legacy, record.visualInputVersion);
+      const legacyView = (await view(source)).json;
+      assert.deepEqual(legacyView.photoAnalysis, { state: 'COMPLETED', canRetry: false, canUpgrade: true });
+      assert.equal(legacyView.matches.find((match: { listing: { id: string } }) => match.listing.id === candidate.id).visual, 100);
+      assert.equal((await request(source.mine + '/photo-analysis/retry', 'POST', other.cookie)).status, 404);
+      assert.equal((await request(source.mine + '/photo-analysis/retry', 'POST', source.cookie)).status, 202);
+      assert.equal((await request(source.mine + '/photo-analysis/retry', 'POST', source.cookie)).status, 409);
+      const beforeUpgrade = calls;
+      clock = Date.now() + 2_000;
+      await settle();
+      assert.equal(calls, beforeUpgrade); // The active v2 hash already has a valid cache entry.
+      assert.equal((await view(source)).json.photoAnalysis.canUpgrade, undefined);
+      const candidateRecord = await Listing.findById(candidate.id).select('visualInputVersion').lean();
+      assert(candidateRecord);
+      await write(source, visualIdentity, { ...attributes, objectSubtype: 'jacket', category: 'clothing' }, record.visualInputVersion);
+      const sneaker = { ...attributes, objectSubtype: 'sneaker', category: 'sports' };
+      await write(candidate, visualIdentity, sneaker, candidateRecord.visualInputVersion + 1);
+      assert.equal((await view(candidate)).json.source.objectWarning, undefined);
+      await write(candidate, visualIdentity, sneaker, candidateRecord.visualInputVersion);
+      assert.equal((await view(candidate)).json.source.objectWarning, 'TEXT_PHOTO_CONFLICT');
+      assert.equal((await request(candidate.mine + '/matches', 'GET', owner.cookie)).status, 404);
+      assert.doesNotMatch(JSON.stringify((await request(candidate.path, 'GET', owner.cookie)).json), /objectWarning|objectSubtype/);
+      assert(!(await view(source)).json.matches.some((match: { listing: { id: string } }) => match.listing.id === candidate.id));
     });
     if (memoryScope) console.info(`application_peak_rss_kib=${process.resourceUsage().maxRSS}`);
   });

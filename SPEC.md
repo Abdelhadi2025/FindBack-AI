@@ -108,6 +108,8 @@ Use semantic text embeddings from the same model for both reports. Use a multimo
 
 Reject candidates that have the same report type, same author, inactive status, or a found date earlier than the lost date. Apply these filters before costly comparisons. Location remains a soft constraint, not a city-equality filter.
 
+Mission 6.2 adds a compatibility check before ranking. Reject a pair for object category only when both current photos provide clear subtypes from explicitly incompatible families and the public text corroborates at least one of those families. Missing, partial, ambiguous and legacy coarse visual fields cannot establish incompatibility. Flag a clear conflict between the public title and photo to the listing's owner only, with an action to edit the listing.
+
 ### 7.3 Scoring (soft constraints)
 
 All criterion scores are bounded to [0, 100]. Use the following base weights for the MVP.
@@ -121,7 +123,7 @@ All criterion scores are bounded to [0, 100]. Use the following base weights for
 
 Geographic distance is straight-line distance between approximate coordinates (Haversine). Time difference is nonnegative calendar days. The 20 km and 7 day constants are proposed initial settings, not validated optimal values.
 
-Normalize attribute values before comparing them. Compare fields with known values in both photos and give each comparable field equal weight. With at least three comparable fields, the visual score is 100 × matching fields / comparable fields. With fewer than three, mark visual evidence as insufficient, omit its score and normalize the remaining available weights.
+Normalize attribute values before comparing them. Compare fields with known values in both photos. With at least three comparable fields, the reference scorer gives each field equal weight. The Mission 6.2 scorer gives material weight 2, brand and distinguishing features weight 3 each, and category, shape, colors and pattern weight 1 each. The visual score is 100 × matching field weights / comparable field weights. With fewer than three comparable fields, mark visual evidence as insufficient, omit its score and normalize the remaining available weights. A separate object score uses only the available text and visual criteria with their base weights. A candidate needs at least 58/100 on this object score before geographic and temporal proximity can contribute to the overall score.
 
 ### 7.4 Missing data and normalization
 
@@ -138,7 +140,7 @@ With all four criteria available, completeness is 100% and the base weights appl
 
 Require both a text score of at least 50/100 and an overall normalized score of at least 60/100 by default. Configure both thresholds independently, accept values from 0 to 100 inclusive, and compare scores before rounding. Test both thresholds at their boundaries and with non-default settings.
 
-Show up to five candidates ordered by descending overall score, then evidence completeness, then a stable report identifier. Explain each result using the computed scores, available evidence, approximate distance and elapsed days. Keep private ownership clues out of explanations.
+Select up to five candidates by descending overall score, then evidence completeness, then a stable report identifier. For the returned candidates only, the ranking can discount positive visual similarity above 50 where distinctive details are lacking. Equal brand and material each contribute half support. A shared visible distinctive feature contributes full support. Multiply the unsupported share of the positive visual contribution by 0.5 and subtract it from the ranking score. Preserve the selected candidate set, overall score, eligibility thresholds, completeness and text-only fallback. Mark weak visual evidence and missing comparable photo evidence as « À vérifier ». Explain each result using the computed scores, available evidence, approximate distance and elapsed days. Keep private ownership clues out of explanations.
 
 ### 7.6 Reliability and cost
 
@@ -211,7 +213,7 @@ Use synthetic pairs covering paraphrases, similar-looking unrelated items, incom
 | AC18 | Reuse unchanged inputs, edit text, replace or remove the photo, and edit only the date or location | Unchanged analysis is reused. Text edits invalidate only embeddings. Photo changes invalidate only visual attributes. Removing a photo triggers no visual call. Stale results are ignored. Date and location edits recompute scores without an AI call. |
 | AC19 | Open the deployed app on desktop and mobile | The core journey works over HTTPS using only synthetic data and includes a ranked pair with a computed visual score. |
 | AC20 | Run automated tests and review documentation | Actual test outcomes recorded; known failures and limitations disclosed. |
-| AC21 | Analyze a photo through the multimodal API and compare structured results with matches, differences and unknown values | Store only validated attributes. With at least three comparable fields, visual similarity equals the percentage of matching comparable fields. Invalid responses enter the failed analysis state. |
+| AC21 | Analyze a photo through the multimodal API and compare structured results with matches, differences and unknown values | Store only validated attributes. With at least three comparable fields, visual similarity equals the weighted percentage defined in section 7.3. Invalid responses enter the failed analysis state. |
 
 ## 11. MVP Scope and Delivery
 
@@ -301,6 +303,12 @@ Chaque mission est soumise à l’approbation du porteur du projet avant de comm
 - **Récupération du mot de passe.** Prévoir une réinitialisation par lien HTTPS à jeton distinct, sécurisé, expirant et à usage unique. Une réinitialisation réussie révoque les sessions existantes. Les réponses aux demandes de récupération ne révèlent pas si l’adresse correspond à un compte.
 - **Limitation et prévention des abus.** Limiter les envois, renvois et tentatives par compte ou adresse et par source réseau. Appliquer un délai entre les renvois et protéger les jetons contre le rejeu, la divulgation dans les journaux et l’utilisation pour une autre action. L’inscription renvoie la même confirmation pour une adresse nouvelle ou existante. La connexion explicite reste distincte.
 - **Tests requis.** Vérifier les liens valides, expirés, déjà utilisés et remplacés, les droits de publication et de contact avant et après vérification, les comptes existants, la réinitialisation, la révocation des sessions et les limites anti-abus.
+
+### M6.2 — Cohérence multimodale et classement
+
+- **Données.** Normaliser un vocabulaire bilingue borné de types d’objets. Les nouvelles analyses photo renvoient un sous-type borné et un état d’observabilité. Les analyses de première version restent lisibles et leur catégorie reste un signal visuel général. Le propriétaire peut demander une mise à niveau ciblée dans les quotas existants.
+- **Acceptation.** Rejeter une veste rapprochée de baskets lorsque les preuves suffisamment spécifiques se contredisent. Vérifier la rétention des vrais rapprochements du jeu figé, dont les cas sans photo et avec vue incertaine. Publier les métriques et les exclusions sur les jeux séparés de validation et de test.
+- **Classement final.** Vérifier l’ajustement des preuves visuelles faibles sur un nouveau jeu figé d’annotations issues de photos. Conserver les candidats de référence et distinguer l’ordre du classement, la similarité et la complétude. Signaler les rapprochements à vérifier et documenter les faux positifs persistants.
 
 ### M7 — Demandes privées et consentement · 3 h
 

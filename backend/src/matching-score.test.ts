@@ -1,12 +1,91 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cosineSimilarity, rankMatches, scoreMatch, type MatchInput } from './matching-score.js';
+import { assessObject, incompatibleObjects } from './object-taxonomy.js';
+import { cosineSimilarity, detailRankingPolicy, multimodalPolicy, rankMatches, scoreMatch, type MatchInput } from './matching-score.js';
+import { validatedCurrentVisual } from './visual-analysis.js';
 import { EmbeddingError, embeddingDimensions, embeddingModel, openAIEmbed, publicEmbeddingInput, readMatchingConfig } from './embeddings.js';
 
 const location = { latitude: 43.61714, longitude: 7.06451 };
 const lost: MatchInput = { id: 'a', owner: 'one', type: 'LOST', status: 'ACTIVE', eventDate: '2024-03-30', location, vector: [1, 0] };
 const found: MatchInput = { ...lost, id: 'b', owner: 'two', type: 'FOUND' };
 const defaults = { textMinimum: 50, overallMinimum: 60 };
+
+test('normalizes bilingual names and abstains on ambiguous, negated and mixed object mentions', () => {
+  assert.equal(assessObject('ÉCOUTEURS blancs').text, 'earbuds');
+  assert.equal(assessObject('Housse d’ordinateur').text, 'laptop_sleeve');
+  assert.equal(assessObject('Blue laptop-sleeve').text, 'laptop_sleeve');
+  assert.equal(assessObject('White running shoes').text, 'shoe');
+  assert.equal(assessObject('Clés dans la poche de la veste').text, undefined);
+  assert.equal(assessObject('Pas une veste').text, undefined);
+  assert.equal(assessObject('Wicker basket').text, undefined);
+  assert.equal(assessObject('Objet trouvé', 'Voir https://example.test/jacket').text, undefined);
+  assert.equal(assessObject('Veste', `Voir (https://example.test/baskets), baskets@example.test ${'a'.repeat(1900)}`).text, 'jacket');
+  assert.equal(assessObject('Veste', 'Il s’agit de baskets de sport').text, undefined);
+});
+
+test('rejects the jacket–sneakers regression with corroborated specific photos and abstains on a partial view', () => {
+  const shared = { category: 'clothing', shape: 'irregular', brand: null, patterns: null, features: null, observability: 'clear' };
+  const jacket = validatedCurrentVisual({ ...shared, objectSubtype: 'jacket', material: 'leather', colors: ['black'] })!;
+  const sneaker = validatedCurrentVisual({ ...shared, objectSubtype: 'sneaker', material: 'rubber', colors: ['black', 'silver'] })!;
+  const source = { ...lost, visualAttributes: jacket, object: assessObject('Jacket cuir noir', '', jacket) };
+  const cosine = .657;
+  const candidate = { ...found, eventDate: '2024-04-01', vector: [cosine, Math.sqrt(1 - cosine ** 2)],
+    visualAttributes: sneaker, object: assessObject('Jacket', '', sneaker) };
+  assert.equal(candidate.object.conflict, true);
+  assert.equal(scoreMatch(source, candidate, defaults)?.score.toFixed(2), '73.94');
+  assert.equal(scoreMatch(source, candidate, { textMinimum: 0, overallMinimum: 0 }, multimodalPolicy), null);
+  const partial = { ...sneaker, observability: 'partial' as const };
+  const ambiguous = assessObject('Jacket', '', partial);
+  assert.equal(ambiguous.conflict, false);
+  assert.equal(incompatibleObjects(source.object, ambiguous), false);
+  assert.equal(incompatibleObjects(source.object, assessObject('Jacket')), false);
+  assert.equal(incompatibleObjects(assessObject('Objet', '', jacket), assessObject('Objet', '', sneaker)), false);
+});
+
+test('object floor uses text and usable visual evidence before geography and time', () => {
+  const withCosine = (cosine: number) => ({ ...found, vector: [cosine, Math.sqrt(1 - cosine ** 2)] });
+  assert(scoreMatch(lost, withCosine(.55), defaults));
+  assert.equal(scoreMatch(lost, withCosine(.55), defaults, multimodalPolicy), null);
+  const justOver = scoreMatch(lost, withCosine(.59), defaults, multimodalPolicy)!;
+  assert(Math.abs(justOver.objectScore! - 59) < 1e-8);
+  assert.equal(justOver.completeness, 70);
+  const trueMatch = scoreMatch(lost, found, defaults, multimodalPolicy)!;
+  assert.equal(trueMatch.objectScore, 100);
+});
+
+test('reranks generic photo agreements without inflating scores, changing eligibility or losing the text fallback', () => {
+  const picture = validatedCurrentVisual({ category: 'bag', objectSubtype: 'backpack', observability: 'clear',
+    colors: ['black'], shape: 'rectangular', material: 'fabric', brand: null, patterns: null, features: ['strap'] })!;
+  const source = { ...lost, visualAttributes: picture };
+  const generic = { ...found, id: 'generic', visualAttributes: { ...picture, material: null } };
+  const alternate = { ...found, id: 'alternate', visualAttributes: { ...picture, colors: ['black', 'gray'] } };
+  const missing = { ...found, id: 'missing' };
+  const baseline = rankMatches(source, [generic, alternate], defaults, multimodalPolicy);
+  const revised = rankMatches(source, [generic, alternate], defaults, detailRankingPolicy);
+  assert.deepEqual(baseline.map(match => match.candidate.id), ['generic', 'alternate']);
+  assert.deepEqual(revised.map(match => match.candidate.id), ['alternate', 'generic']);
+  for (const result of revised) {
+    const before = baseline.find(match => match.candidate.id === result.candidate.id)!;
+    assert.equal(result.score, before.score);
+    assert.equal(result.objectScore, before.objectScore);
+    assert.equal(result.completeness, before.completeness);
+    assert(result.rankingScore! <= result.score);
+    assert.equal(result.rankingEvidence, 'DISTINCTIVE_DETAILS_LIMITED');
+  }
+  const [unpictured] = rankMatches(source, [missing], defaults, detailRankingPolicy);
+  assert.equal(unpictured.rankingScore, unpictured.score);
+  assert.equal(unpictured.completeness, 70);
+  assert.equal(unpictured.rankingEvidence, 'NO_COMPARABLE_VISUAL');
+  const lower = ['c', 'd', 'e', 'f'].map(id => ({ ...generic, id, vector: [.9, Math.sqrt(1 - .9 ** 2)] }));
+  const pool = [generic, alternate, ...lower];
+  assert.deepEqual(rankMatches(source, pool, defaults, detailRankingPolicy).map(match => match.candidate.id).sort(),
+    rankMatches(source, pool, defaults, multimodalPolicy).map(match => match.candidate.id).sort());
+  const distinctive = { ...picture, features: ['strap', 'sticker'] };
+  const [supported] = rankMatches({ ...source, visualAttributes: distinctive },
+    [{ ...generic, visualAttributes: distinctive }], defaults, detailRankingPolicy);
+  assert.equal(supported.rankingScore, supported.score);
+  assert.equal(supported.rankingEvidence, undefined);
+});
 
 test('scores civil dates, approximate distance, text and missing visual evidence using the specified weights', () => {
   const exact = scoreMatch(lost, found, defaults)!;

@@ -1,0 +1,8 @@
+{
+  "corpusSha256": "75b57b1f700ab0ea513afb8eea419b34809c34da414c2d525f741efa99d09285",
+  "textMinimum": [50, 55, 60],
+  "overallMinimum": [60, 65, 70],
+  "objectMinimum": [55, 58, 60, 65, 70],
+  "visualProfiles": ["uniform", "diagnostic"],
+  "selection": "Validation only. Preserve every baseline true positive. Order by F1, MRR, Top-1, fewer changes from existing text/overall thresholds, then lower object floor and uniform visual weights. Open frozen test once after selection; any lost baseline true positive blocks promotion."
+}
