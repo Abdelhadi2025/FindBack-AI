@@ -3,13 +3,15 @@ import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-int
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize, forkJoin, map, type Observable } from 'rxjs';
 import { redirectOnSessionEnd } from '../auth.guard';
+import { AuthService } from '../auth.service';
+import { ContactRequestDialog } from '../contacts/contact-request-dialog';
 import { Icon } from '../ui';
 import { ListingApi, listingError, listingLabel, listingPhotoUrl, type Listing } from './listing-api';
 import { ListingPhoto } from './listing-photo';
 import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
 
 @Component({
-  imports: [CalendarDate, RouterLink, Icon, ListingLoading, ListingTypeBadge, ListingPhoto],
+  imports: [CalendarDate, RouterLink, Icon, ListingLoading, ListingTypeBadge, ListingPhoto, ContactRequestDialog],
   template: `
     <section class="listing-page listing-editor wrap" aria-label="Détail de l’annonce">
       <a class="listing-back" [routerLink]="own ? '/mes-annonces' : '/annonces'">{{ own ? 'Mes annonces' : 'Toutes les annonces' }}</a>
@@ -57,11 +59,20 @@ import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
                 }
                 <button class="button listing-danger" type="button" (click)="confirm('delete')">Supprimer l’annonce</button>
               </div>
+            } @else if (loaded.listing.status === 'ACTIVE') {
+              <div class="contact-listing-action">
+                @if (auth.user()) {
+                  <button class="button primary" type="button" (click)="contact.open(loaded.listing)">Demander un contact</button>
+                } @else {
+                  <a class="button secondary" routerLink="/connexion" [queryParams]="{ returnTo: '/annonces/' + loaded.listing.id }">Se connecter pour demander un contact</a>
+                }
+              </div>
             }
           </div>
         </article>
       }
 
+      <fb-contact-request-dialog #contact />
       @if (own) {
         <dialog #confirmation class="listing-dialog panel" aria-labelledby="listing-confirm-title" (cancel)="cancel($event)">
           <h2 id="listing-confirm-title">{{ action() === 'delete' ? 'Supprimer cette annonce ?' : 'Clôturer cette annonce ?' }}</h2>
@@ -84,6 +95,7 @@ export class ListingDetail {
   private readonly api = inject(ListingApi);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  protected readonly auth = inject(AuthService);
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('confirmation');
   private readonly id = toSignal(this.route.paramMap.pipe(map(params => params.get('id')!)), {
     initialValue: this.route.snapshot.paramMap.get('id')!,

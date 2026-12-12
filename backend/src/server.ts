@@ -16,6 +16,8 @@ import { prepareVisualIndexes } from './visual-store.js';
 import { createVisualWorker } from './visual-worker.js';
 import { AccountEmailBudget, createAccountEmail } from './account-email.js';
 import { readEmailConfig, resendEmail } from './transactional-email.js';
+import { ContactRequest, cancelListingContacts } from './contact-request.js';
+import { createContactService } from './contact-service.js';
 
 const { port, mongoUri, secret, origin, secure, renderProxy } = readConfig(process.env);
 const emailConfig = readEmailConfig(process.env);
@@ -27,6 +29,7 @@ let authIndexesReady = false;
 let listingIndexesReady = false;
 let photoIndexesReady = false;
 let matchingIndexesReady = false;
+let contactIndexesReady = false;
 
 const matchingConfig = readMatchingConfig(process.env);
 if (matchingConfig.requested && !matchingConfig.key) console.warn('Text analysis is disabled because its provider key is unavailable.');
@@ -118,6 +121,16 @@ async function prepareListingIndexes() {
   }
 }
 
+async function prepareContactIndexes() {
+  try {
+    await ContactRequest.createIndexes();
+    contactIndexesReady = true;
+  } catch {
+    console.error('Contact request indexes unavailable. Retrying in 10 seconds.');
+    setTimeout(() => void prepareContactIndexes(), retryIntervalMs).unref();
+  }
+}
+
 async function prepareAuthIndexes() {
   try {
     await User.createIndexes();
@@ -144,6 +157,7 @@ async function connectToDatabase(uri: string) {
     if (secret) void prepareAuthIndexes();
     if (secret && emailConfig) void prepareAccountEmailIndexes();
     void prepareListingIndexes();
+    if (secret) void prepareContactIndexes();
     void refreshPhotoBucket();
     void maintainPhotoCleanup();
     void maintainTextAnalysis();
@@ -167,7 +181,7 @@ const auth = secret ? {
   email: emailConfig && createAccountEmail(origin, resendEmail(emailConfig.key, emailConfig.from), emailConfig.enforce),
   ready: () => databaseReady() && authIndexesReady,
 } : undefined;
-const store = createListingService(readListingLimits(process.env), Date.now, !!visualWorker);
+const store = createListingService(readListingLimits(process.env), Date.now, !!visualWorker, secret ? cancelListingContacts : undefined);
 const photos = createPhotoService(store, photoStorage, {
   canRead: () => photoReadiness?.canRead() === true,
   canUpload: () => photoIndexesReady && photoReadiness?.canUpload() === true,
@@ -177,7 +191,8 @@ const matching = createListingMatching(matchingConfig, () => !!embeddingWorker &
   ready: () => !!visualWorker && visualIndexesReady && databaseReady() && visualStorageVerified(),
 });
 const listings = { store, photos, matching, ready: () => databaseReady() && listingIndexesReady };
-const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth, listings });
+const contacts = { service: createContactService(), ready: () => databaseReady() && listingIndexesReady && contactIndexesReady };
+const app = createApp(angularDirectory, databaseReady, { origin, secure, renderProxy, auth, listings, contacts });
 app.listen(port, '0.0.0.0', () => {
   console.info(`FindBack AI listening on port ${port}.`);
 });

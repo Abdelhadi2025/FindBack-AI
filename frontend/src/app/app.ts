@@ -18,6 +18,7 @@ import { Brand, Icon } from './ui';
           <a class="nav-link" routerLink="/annonces" routerLinkActive="current" ariaCurrentWhenActive="page">Annonces</a>
           <a class="button primary" routerLink="/publier">Publier</a>
           @if (auth.user()) {
+            <a class="nav-link" routerLink="/demandes-de-contact" routerLinkActive="current" ariaCurrentWhenActive="page">Contacts</a>
             <a class="button secondary" routerLink="/tableau-de-bord" routerLinkActive="current" ariaCurrentWhenActive="page"><fb-icon name="grid" /> Mon espace</a>
           } @else {
             <a class="nav-link" routerLink="/connexion" routerLinkActive="current" ariaCurrentWhenActive="page">Connexion</a>

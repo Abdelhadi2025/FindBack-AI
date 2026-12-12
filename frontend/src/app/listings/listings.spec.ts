@@ -248,6 +248,8 @@ it('keeps private details and controls out of the public view', async () => {
   expect(api.get).toHaveBeenLastCalledWith(item.id, false);
   expect(harness.routeNativeElement?.textContent).not.toContain(item.privateDetails);
   expect(harness.routeNativeElement?.querySelector('.listing-controls')).toBeNull();
+  expect(harness.routeNativeElement?.querySelector('.contact-listing-action a')?.textContent)
+    .toContain('Se connecter pour demander un contact');
   await harness.navigateByUrl('/mes-annonces/' + item.id);
   await harness.fixture.whenStable();
   expect(api.get).toHaveBeenLastCalledWith(item.id, true);

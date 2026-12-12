@@ -82,6 +82,12 @@ Text and photo analysis each follow PENDING → PROCESSING → COMPLETED or FAIL
 
 Contact requests: PENDING → ACCEPTED, REJECTED or CANCELLED. Only the recipient may accept or reject. The system cancels pending requests when an associated report closes or is deleted. Prevent self-requests, duplicate pending requests and new requests for closed reports. Private ownership evidence is visible only to the involved parties. Acceptance establishes permission to share only the details each party explicitly consented to share.
 
+Mission 7 uses two active reports with distinct owners, opposite types, and a valid lost/found date order. The sender must own the source report. A recommendation is optional. The sender may cancel a pending request. All terminal states are final. Only participants can read request-specific messages and evidence, rendered as plain text. A request accepts a message of up to 500 characters and optional evidence of up to 300 characters. The form warns against sensitive personal information and uses a separate control for email sharing.
+
+The only shareable detail is the account email displayed beside an unchecked consent checkbox. Consent is per participant and request, and only takes effect when the recipient accepts. Either participant may withhold consent. If neither shares an email, acceptance opens no communication channel. Closure or deletion clears contact sharing and cancels pending requests atomically. Participants can still read their request history.
+
+The pilot allows five successful sends per account in a rolling hour, twenty outgoing requests pending per account, and a 24-hour cooldown for the same listing pair after rejection or cancellation. The pair is unordered for duplicate and cooldown checks. Contact routes require the existing authenticated session and follow the current email verification enforcement setting.
+
 ## 6. Business Rules
 
 - BR01: An authenticated user can create either report type.

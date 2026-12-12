@@ -5,6 +5,7 @@ interface UserRecord {
   passwordHash: string;
   sessionId?: string;
   listingWriteTimes?: Date[];
+  contactSendTimes?: Date[];
   emailVerifiedAt?: Date;
   emailVerification?: EmailToken;
   passwordReset?: EmailToken;
@@ -29,6 +30,7 @@ const userSchema = new Schema<UserRecord>({
   passwordHash: { type: String, required: true, select: false },
   sessionId: { type: String, select: false },
   listingWriteTimes: { type: [Date], select: false, default: undefined },
+  contactSendTimes: { type: [Date], select: false, default: undefined },
   emailVerifiedAt: Date,
   emailVerification: { type: emailTokenSchema, select: false },
   passwordReset: { type: emailTokenSchema, select: false },

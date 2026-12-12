@@ -16,6 +16,7 @@ import { redirectOnSessionEnd } from './auth.guard';
         <nav class="account-nav" aria-label="Espace personnel">
           <a routerLink="/tableau-de-bord" [attr.aria-current]="profile ? null : 'page'"><fb-icon name="grid" /> Tableau de bord</a>
           <a routerLink="/profil" [attr.aria-current]="profile ? 'page' : null"><fb-icon name="user" /> Profil</a>
+          <a routerLink="/demandes-de-contact"><fb-icon name="mail" /> Demandes de contact</a>
         </nav>
       </aside>
       <div class="account-content">
@@ -63,6 +64,12 @@ import { redirectOnSessionEnd } from './auth.guard';
                 <h2>Mon compte</h2>
                 <p class="muted">Retrouvez l’adresse e-mail associée à votre compte.</p>
                 <a class="button secondary" routerLink="/profil">Consulter mon profil <fb-icon name="arrow" /></a>
+              </section>
+              <section class="panel workspace-card">
+                <span class="icon-tile"><fb-icon name="mail" /></span>
+                <h2>Demandes de contact</h2>
+                <p class="muted">Retrouvez vos demandes reçues et envoyées.</p>
+                <a class="button secondary" routerLink="/demandes-de-contact">Voir mes demandes <fb-icon name="arrow" /></a>
               </section>
             </div>
           }

@@ -6,6 +6,8 @@ import { createListingRoutes } from './listing-routes.js';
 import type { ListingStore } from './listing.js';
 import type { PhotoService } from './photo-service.js';
 import type { ListingMatching } from './listing-matching.js';
+import { createContactRoutes } from './contact-routes.js';
+import type { createContactService } from './contact-service.js';
 
 interface AppOptions {
   origin: string;
@@ -13,12 +15,13 @@ interface AppOptions {
   renderProxy?: boolean;
   auth?: Omit<AuthOptions, 'secure'>;
   listings?: { store: ListingStore; ready: () => boolean; photos?: PhotoService; matching?: ListingMatching };
+  contacts?: { service: ReturnType<typeof createContactService>; ready: () => boolean };
 }
 
 export function createApp(
   angularDirectory: string,
   databaseReady: () => boolean,
-  { origin, secure, renderProxy, auth, listings }: AppOptions = { origin: 'http://localhost:3000', secure: false },
+  { origin, secure, renderProxy, auth, listings, contacts }: AppOptions = { origin: 'http://localhost:3000', secure: false },
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -39,6 +42,10 @@ export function createApp(
 
   const authentication = auth && createAuth({ ...auth, secure });
   if (authentication) app.use('/api/auth', authentication.router);
+  if (authentication && contacts) {
+    app.use('/api/contact-requests', createContactRoutes(contacts.service, contacts.ready, authentication.requireAuth,
+      requireVerifiedEmail(auth?.email?.enforce === true)));
+  }
   if (listings) {
     const requireAuth = authentication?.requireAuth ?? [(_request, response) => {
       response.status(401).json({ error: 'Authentication required.' });

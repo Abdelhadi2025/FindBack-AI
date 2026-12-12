@@ -19,6 +19,8 @@ export const routes: Routes = [
   { path: 'verifier-email', component: AccountEmailPage, data: { mode: 'verify' }, title: 'Vérifier mon adresse e-mail | FindBack AI' },
   { path: 'profil', component: AccountPage, canActivate: [requireSession], data: { profile: true }, title: 'Mon profil | FindBack AI' },
   { path: 'tableau-de-bord', component: AccountPage, canActivate: [requireSession], title: 'Tableau de bord | FindBack AI' },
+  { path: 'demandes-de-contact', loadComponent: () => import('./contacts/contact-requests-page').then(module => module.ContactRequestsPage),
+    canActivate: [requireSession], title: 'Demandes de contact | FindBack AI' },
   { path: 'annonces', component: ListingCatalogue, title: 'Annonces | FindBack AI' },
   { path: 'annonces/:id', component: ListingDetail, title: 'Annonce | FindBack AI' },
   { path: 'publier', component: ListingForm, canActivate: [requireSession], title: 'Publier | FindBack AI' },

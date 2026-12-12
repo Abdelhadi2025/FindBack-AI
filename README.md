@@ -59,7 +59,7 @@ La connexion est limitée à 8 échecs par compte sur 5 minutes, avec un plafond
 
 ## Mission 2.2 — Espace personnel Angular
 
-L’interface en français propose l’inscription à `/inscription`, la connexion à `/connexion`, le tableau de bord à `/tableau-de-bord` et le profil à `/profil`. Les routes protégées vérifient la session via `/api/auth/me`. Après connexion, `returnTo` accepte uniquement une route protégée de l’application. Un formulaire d’annonce conserve les saisies en mémoire sur la page en cas d’expiration ou de révocation. L’auteur peut se reconnecter au compte d’origine et relancer l’enregistrement. Recharger ou quitter la page efface le brouillon. Le cookie, le mot de passe et les détails privés sont exclus du stockage Web.
+L’interface en français propose l’inscription à `/inscription`, la connexion à `/connexion`, le tableau de bord à `/tableau-de-bord` et le profil à `/profil`. Les routes protégées vérifient la session via `/api/auth/me`. Après connexion, `returnTo` accepte une liste contrôlée de pages internes, dont les demandes de contact et le détail d’une annonce. Un formulaire d’annonce conserve les saisies en mémoire sur la page en cas d’expiration ou de révocation. L’auteur peut se reconnecter au compte d’origine et relancer l’enregistrement. Recharger ou quitter la page efface le brouillon. Le cookie, le mot de passe et les détails privés sont exclus du stockage Web.
 
 Pour servir la compilation Angular depuis Express en local, utiliser les commandes de démarrage ci-dessus et ouvrir `http://localhost:3000`. L’origine de développement par défaut correspond à cette adresse.
 
@@ -261,3 +261,20 @@ Après compilation du backend, `node backend/evaluation/run-multimodal.mjs` repr
 Le classement final conserve les cinq candidats de référence et réordonne uniquement ces résultats. Si le score visuel dépasse 50, une réduction s’applique à l’excédent selon le manque de détails distinctifs. Une marque ou un matériau connu et concordant fournit un demi-appui. Une particularité visible en commun, par exemple une rayure ou un autocollant, fournit un appui complet. La réduction vaut la moitié de la part non étayée de la contribution visuelle au-dessus de 50. Une poignée ou une fermeture courante ne suffit pas à fournir cet appui. Les résultats sans visuel gardent leur score de classement initial. L’interface sépare la similarité, la complétude et le score de classement ajusté, et indique « À vérifier » quand les détails distinctifs ou les preuves visuelles comparables manquent.
 
 `node backend/evaluation/run-detail-ranking.mjs --frozen-test` compare l’ajustement au moteur Mission 6.2 sans modifier le corpus multimodal initial. Le nouveau corpus contient des annotations manuelles de photographies publiques et des variantes de champs masqués. Les cosinus sont contrôlés et aucune requête fournisseur n’est effectuée.
+
+## Mission 7 — Demandes de contact privées
+
+Depuis une annonce publique ou un rapprochement, choisir une annonce personnelle active de type opposé avec une date compatible, puis rédiger un court message. L’option de partage indique l’adresse du compte et reste décochée par défaut. Le destinataire peut lire le message et l’indice éventuel, puis accepter sans partager son adresse, accepter en la partageant, ou refuser. L’expéditeur peut annuler une demande en attente. Le tableau « Demandes de contact » regroupe les demandes reçues et envoyées.
+
+L’adresse d’un participant est communiquée à l’autre uniquement si la demande est acceptée et si le propriétaire de l’adresse a coché son propre consentement. Si aucun ne le fait, la demande acceptée ne fournit aucun canal de conversation. Le message et l’indice sont limités à 500 et 300 caractères, affichés en texte brut et réservés aux participants. Éviter les renseignements sensibles. Le serveur bloque le caractère arobase dans ces champs et réserve le partage d’e-mail au contrôle de consentement. Le contrôle n’identifie pas des coordonnées déguisées.
+
+| Route relative à /api/contact-requests | Usage |
+|---|---|
+| GET /?direction=incoming ou outgoing | Liste privée paginée de 20 demandes, avec curseur before |
+| GET /sources/:id | Annonces personnelles compatibles avec la cible |
+| POST / | Envoi avec les deux annonces, message, indice facultatif et consentement facultatif |
+| GET /:id | Détail privé, y compris les informations auxquelles le participant a consenti à donner accès |
+| POST /:id/accept ou /:id/reject | Décision du destinataire |
+| POST /:id/cancel | Annulation de l’expéditeur |
+
+MongoDB crée les index de contact au démarrage. Aucun service supplémentaire ni notification e-mail n’est nécessaire. Les écritures utilisent la session et l’origine existantes. Lorsque EMAIL_VERIFICATION_REQUIRED reste à false, les comptes existants peuvent utiliser le contact sans changer leur statut de vérification. La limite est de cinq envois réussis par heure glissante, vingt demandes sortantes en attente et 24 heures avant un renvoi sur la même paire après un refus ou une annulation. Une clôture ou une suppression annule les demandes en attente et interrompt le partage d’e-mail des demandes acceptées. L’historique privé reste accessible aux participants. Une adresse déjà lue peut avoir été copiée.

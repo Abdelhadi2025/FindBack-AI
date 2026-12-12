@@ -6,6 +6,7 @@ import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-int
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { concat, exhaustMap, finalize, map, of, switchMap, take, takeWhile, timer } from 'rxjs';
 import { redirectOnSessionEnd } from '../auth.guard';
+import { ContactRequestDialog } from '../contacts/contact-request-dialog';
 import { ListingApi, listingError, type AnalysisStatus, type ListingMatches, type PhotoAnalysisState, type TextAnalysisState } from './listing-api';
 import { CalendarDate, ListingLoading, ListingTypeBadge } from './listing-ui';
 
@@ -37,11 +38,12 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
 };
 
 @Component({
-  imports: [RouterLink, DatePipe, DecimalPipe, CalendarDate, ListingTypeBadge, ListingLoading],
+  imports: [RouterLink, DatePipe, DecimalPipe, CalendarDate, ListingTypeBadge, ListingLoading, ContactRequestDialog],
   providers: [{ provide: LOCALE_ID, useValue: 'fr-FR' }],
   template: `
     <section class="wrap listing-page match-page" aria-labelledby="match-title">
       <a class="listing-back" [routerLink]="['/mes-annonces', id()]">Retour à l’annonce</a>
+      <fb-contact-request-dialog #contact />
       <header class="listing-heading">
         <h1 id="match-title">Rapprochements</h1>
         @if (data.hasValue()) { <p class="muted">{{ data.value().source.title }}</p> }
@@ -139,6 +141,7 @@ const photoStatusText: Record<PhotoAnalysisState, string> = {
                         <span>Complétude {{ match.completeness | number:'1.0-1' }} %</span>
                       </div>
                     </div>
+                    <button class="button secondary" type="button" (click)="contact.open(match.listing, result.source)">Demander un contact</button>
                     <details class="match-evidence">
                       <summary>Détail du score</summary>
                       <dl>

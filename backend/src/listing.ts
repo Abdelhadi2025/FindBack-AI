@@ -48,6 +48,7 @@ interface ListingRecord extends ListingInput {
   textInputVersion: number;
   matchInputVersion: number;
   visualInputVersion: number;
+  contactRevision?: number;
   textAnalysis?: TextAnalysis;
   visualAnalysis?: VisualAnalysis;
   photo?: PhotoReference;
@@ -100,6 +101,7 @@ const schema = new Schema<ListingRecord>({
   textInputVersion: { type: Number, default: 0, select: false },
   matchInputVersion: { type: Number, default: 0, select: false },
   visualInputVersion: { type: Number, default: 0, select: false },
+  contactRevision: { type: Number, select: false },
   textAnalysis: { type: textAnalysisSchema, select: false, default: pendingTextAnalysis },
   visualAnalysis: { type: visualAnalysisSchema, select: false },
   photo: { type: photoSchema, default: undefined },

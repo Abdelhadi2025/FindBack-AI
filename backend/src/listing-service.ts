@@ -60,6 +60,7 @@ export function createListingService(
   { writesPerHour, activePerAccount }: { writesPerHour: number; activePerAccount: number },
   now: () => number = Date.now,
   queueVisual = false,
+  cancelContacts?: (id: string, session: ClientSession, time: Date) => Promise<void>,
 ): ListingStore & ListingPhotoStore {
   async function writeAllowance(owner: string, session?: ClientSession) {
     const time = now();
@@ -167,6 +168,7 @@ export function createListingService(
           session, returnDocument: 'after',
         }).select(ownerFields).lean();
         if (!listing) throw new Error('Listing changed during its transaction.');
+        await cancelContacts?.(id, session, new Date(now()));
         return listingView(listing, true);
       });
     },
@@ -177,6 +179,7 @@ export function createListingService(
         await reserveWrite(owner, session);
         const result = await Listing.deleteOne({ _id: id, owner }, { session });
         if (result.deletedCount !== 1) throw new Error('Listing changed during its transaction.');
+        await cancelContacts?.(id, session, new Date(now()));
         if (existing.photo) await queuePhotoCleanup(existing.photo.key, session);
         return true;
       });

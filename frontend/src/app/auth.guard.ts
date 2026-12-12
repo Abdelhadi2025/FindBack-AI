@@ -4,8 +4,8 @@ import { catchError, map, of } from 'rxjs';
 import { AuthService } from './auth.service';
 
 export function loginReturnUrl(value: string | null) {
-  const protectedPath = /^\/(?:publier|profil|tableau-de-bord|mes-annonces(?:\/[a-f0-9]{24}(?:\/modifier)?)?)(?:[?#]|$)/i;
-  return value && value.length <= 2048 && !/[\\\u0000-\u0020\u007f]/.test(value) && protectedPath.test(value)
+  const allowedPath = /^\/(?:publier|profil|tableau-de-bord|demandes-de-contact|annonces\/[a-f0-9]{24}|mes-annonces(?:\/[a-f0-9]{24}(?:\/(?:modifier|rapprochements))?)?)(?:[?#]|$)/i;
+  return value && value.length <= 2048 && !/[\\\u0000-\u0020\u007f]/.test(value) && allowedPath.test(value)
     ? value : null;
 }
 
